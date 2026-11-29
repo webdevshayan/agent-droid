@@ -13,7 +13,10 @@ Standard library only. One static binary. No configuration files, no API keys.
 ## Install
 
 Requirements: **Go 1.22+**. The `adb` driver additionally needs Android
-platform-tools (`adb`) on `PATH`; the `sim` driver needs nothing.
+platform-tools (`adb`) on `PATH`; the `sim` driver needs nothing; the
+`no-adb` driver needs an Android Translation Layer launcher (`AGENTDROID_NOADB_BIN`
+or on `PATH`) — with the bundled reference hook peer it needs nothing
+either.
 
 ```sh
 go install github.com/webdevshayan/agent-droid/core/cmd/agentdroid@latest
@@ -45,6 +48,40 @@ $ agentdroid --runtime sim snapshot
 @e1  android.widget.TextView  text="Welcome, demo@gmail.com"  ...
 ```
 
+## Try it with a real app process — no adb, no emulator
+
+The `no-adb` runtime launches an APK through the Android Translation Layer
+as a plain Linux process and drives it through the runtime's driver hook.
+With the bundled reference hook peer, the whole loop runs on any Linux box:
+
+```console
+$ go build -o hookpeer ./core/cmd/hookpeer
+$ export AGENTDROID_NOADB_BIN=$PWD/hookpeer AGENTDROID_NOADB_ARGS='{hook} {apk}'
+
+$ agentdroid --runtime no-adb launch demo.apk
+launched demo.apk
+
+$ agentdroid --runtime no-adb snapshot
+@e1  android.widget.FrameLayout  bounds=[0,0][1080,2400]  center=(540,1200)
+@e2  android.widget.TextView  text="Demo App"  id=demo:id/title  ...
+@e3  android.widget.EditText  id=demo:id/username  clickable  bounds=[54,200][1026,320]  center=(540,260)
+@e4  android.widget.Button  text="Sign in"  id=demo:id/signin  clickable  bounds=[340,400][740,520]  center=(540,460)
+@e5  android.widget.Button  text="About"  id=demo:id/about  clickable  bounds=[340,560][740,680]  center=(540,620)
+
+$ agentdroid --runtime no-adb tap @e3 && agentdroid --runtime no-adb type "hi@noadb.dev"
+tapped @e3 at (540,260)
+typed 11 bytes
+
+$ agentdroid --runtime no-adb screenshot > screen.png   # real PNG of the app frame
+$ agentdroid --runtime no-adb close                     # ends the process, removes the state file
+```
+
+The session state (runtime PID + hook address) persists in a JSON file
+(`AGENTDROID_NOADB_STATE`, flock-guarded like the sim driver), so each
+command is still its own process; the launcher's own logs go to a 0600 log
+file whose path is recorded in the state file and attached to launch
+failures.
+
 ## Command reference
 
 | Command | Effect |
@@ -62,6 +99,7 @@ $ agentdroid --runtime sim snapshot
 | `agentdroid clear @eN` | focus the element, move-end, then a bounded DEL sweep (40 chars) |
 | `agentdroid back` / `agentdroid home` | system navigation keys |
 | `agentdroid --runtime sim <cmd>` | run against the simulated app |
+| `agentdroid --runtime no-adb <cmd>` | run an APK through the Android Translation Layer as a Linux process — no adb, no device, no emulator; env: `AGENTDROID_NOADB_BIN` (launcher), `AGENTDROID_NOADB_ARGS` (`{apk}`/`{hook}` template), `AGENTDROID_NOADB_STATE` (session state file) |
 | `agentdroid --runtime adb <cmd>` | explicit adb mode (the default) |
 | `agentdroid --serial <id> <cmd>` | target a specific device (adb; short form `-s`) |
 | `agentdroid help`, `agentdroid --version` | usage text / build version |
@@ -234,7 +272,10 @@ Layout:
 core/cli/        argv parser (pure, fuzzed)
 core/snapshot/   view-tree XML parser + ref resolution (fuzzed)
 core/device/     adb wrapper: timeouts, output caps, charset allowlist
-core/driver/     the Driver contract + adb, sim and session (RT) drivers
+core/driver/     the Driver contract + adb, sim, no-adb and session (RT) drivers
+core/driver/noadb/    the no-adb runtime: ATL process + driver hook client
+core/driver/atlhook/  reference implementation of the runtime-side hook
+core/cmd/hookpeer/    runnable reference hook endpoint for demos and CI
 core/app/        dispatch, exit codes, session launcher, help text
 core/internal/   session engine: protocol (NDJSON), runtime (serve/backends), uitree
 core/cmd/agentdroid/  entry point
@@ -243,12 +284,18 @@ docs/site/       landing page (static HTMX, no build step)
 ```
 
 CI runs vet, the full suite, a 90% coverage gate over `core/`, a fuzz smoke
-per parser, and a no-device smoke of the sim runtime on every push.
+per parser, and no-device smokes of the sim runtime and of the no-adb
+runtime (via the reference hook peer) on every push.
 
 ## Roadmap
 
-- ATL / WineDroid upstream hooks: view-tree dump + framebuffer capture
-  (process lifecycle is real today; see docs/ADAPTERS.md)
+- ATL launcher hook upstream: implement the documented driver-hook contract
+  (`core/driver/noadb/hook.go`, reference in `core/driver/atlhook`) inside
+  the Android Translation Layer launcher, so real apps report their widget
+  tree and framebuffer without the reference peer — the client side and the
+  process lifecycle are real today; the session `atl` backend then wires
+  the same hook into `internal/runtime/process.go` (see docs/ADAPTERS.md)
+- WineDroid: same driver shape, different host layer
 - clipboard/IME input path for Unicode text on real devices
 - `snapshot --json` machine-readable output mode
 - wait-for-element (`wait @e5 --timeout 10s`)
