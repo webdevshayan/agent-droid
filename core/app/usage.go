@@ -19,7 +19,9 @@ Usage:
   agentdroid screenshot [--out <path>]    capture a PNG (no --out: stdout)
   agentdroid clear @eN                    focus element, then delete its text
   agentdroid back | home                  system navigation keys
-  agentdroid --runtime sim <command>     run against the simulated app
+  agentdroid --runtime sim <command>      run against the simulated app
+  agentdroid --runtime no-adb <command>   run an APK via the Android Translation Layer
+                                          (a plain Linux process — no adb, no emulator)
   agentdroid [--serial <id>] <command>    target a specific device (adb)
   agentdroid launch <path.apk> --session <name> [--runtime fake-login|atl|winedroid]
                                           start a zero-storage runtime session

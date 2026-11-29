@@ -35,16 +35,19 @@ const (
 	VerbServe      Verb = "serve"
 )
 
-// Runtime selectors for the --runtime flag. adb and sim run in-process —
-// sim is the three-screen demo app with JSON state. fake-login, atl and
-// winedroid are persistent session runtimes (spawned as daemons, attached
-// with --session); fake-login is the zero-storage simulated email/password
+// Runtime selectors for the --runtime flag. adb, sim and no-adb run
+// in-process — sim is the three-screen demo app with JSON state; no-adb
+// runs an APK through the Android Translation Layer as a plain Linux
+// process, no adb, no device, no emulator. fake-login, atl and winedroid
+// are persistent session runtimes (spawned as daemons, attached with
+// --session); fake-login is the zero-storage simulated email/password
 // login app the daemon serves — a DIFFERENT simulated app from the in-
 // process sim, with a different view tree and ref map, hence the distinct
 // name. `serve --backend` uses the same names — keep in sync with
 // internal/runtime.
 const (
 	RuntimeSim       = "sim"
+	RuntimeNoADB     = "no-adb"
 	RuntimeAdb       = "adb"
 	RuntimeFakeLogin = "fake-login"
 	RuntimeATL       = "atl"
@@ -160,10 +163,10 @@ func Parse(argv []string) (Command, error) {
 			}
 			i++
 			switch argv[i] {
-			case RuntimeAdb, RuntimeSim, RuntimeFakeLogin, RuntimeATL, RuntimeWineDroid:
+			case RuntimeAdb, RuntimeSim, RuntimeNoADB, RuntimeFakeLogin, RuntimeATL, RuntimeWineDroid:
 				c.Runtime, runtimeSet = argv[i], true
 			default:
-				return c, fmt.Errorf("unknown runtime %q; want adb, sim, fake-login, atl or winedroid", argv[i])
+				return c, fmt.Errorf("unknown runtime %q; want adb, sim, no-adb, fake-login, atl or winedroid", argv[i])
 			}
 		case arg == "--session":
 			if sessionSet {
@@ -413,10 +416,13 @@ func Parse(argv []string) (Command, error) {
 				if c.Runtime == RuntimeSim {
 					return c, errors.New("--runtime sim is the in-process demo app; launch --session needs --runtime fake-login, atl or winedroid")
 				}
+				if c.Runtime == RuntimeNoADB {
+					return c, errors.New("--runtime no-adb is an in-process runtime; launch --session needs --runtime fake-login, atl or winedroid")
+				}
 				return c, errors.New("launch --session requires --runtime fake-login, atl or winedroid")
 			}
 		case VerbSnapshot, VerbTap, VerbType, VerbScreenshot, VerbClose:
-			if c.Runtime == RuntimeAdb || c.Runtime == RuntimeSim {
+			if c.Runtime == RuntimeAdb || c.Runtime == RuntimeSim || c.Runtime == RuntimeNoADB {
 				return c, errors.New("--session talks to a runtime daemon; drop --runtime or pick fake-login, atl or winedroid")
 			}
 		}
@@ -425,7 +431,7 @@ func Parse(argv []string) (Command, error) {
 			return c, fmt.Errorf("%s runtimes are persistent sessions; add --session <name>", c.Runtime)
 		}
 	}
-	if serialSet && (sessionSet || c.Verb == VerbServe || c.Verb == VerbHelp || c.Verb == VerbVersion || c.Runtime == RuntimeSim || c.Runtime == RuntimeFakeLogin || c.Runtime == RuntimeATL || c.Runtime == RuntimeWineDroid) {
+	if serialSet && (sessionSet || c.Verb == VerbServe || c.Verb == VerbHelp || c.Verb == VerbVersion || c.Runtime == RuntimeSim || c.Runtime == RuntimeNoADB || c.Runtime == RuntimeFakeLogin || c.Runtime == RuntimeATL || c.Runtime == RuntimeWineDroid) {
 		return c, errors.New("flag --serial applies to the adb runtime only")
 	}
 	return c, nil
