@@ -35,6 +35,10 @@ const (
 // protocol violation, not an allocation lever.
 const maxHookMessage = 16 << 20
 
+// MaxHookMessage is the wire bound both hook endpoints enforce, exported
+// for reference implementations of the runtime side.
+const MaxHookMessage = maxHookMessage
+
 // HookRequest is one command sent to the driver hook. Coordinates are pixel
 // coordinates inside the rendered frame, in the runtime's own screen space.
 type HookRequest struct {
