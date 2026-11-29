@@ -32,11 +32,22 @@ same protocol on stdin/stdout for embedding or testing.
 error rather than pretending. Nothing in the orchestrator assumes data that is
 not there.
 
+**The no-adb runtime already delivers the full loop for ATL apps.** The
+in-process `--runtime no-adb` driver (`core/driver/noadb`) spawns the ATL
+launcher and consumes its **driver hook** — an NDJSON endpoint on an
+abstract Unix socket carrying the view tree, input events and PNG frames
+(contract: `core/driver/noadb/hook.go`; reference implementation:
+`core/driver/atlhook`, runnable via `core/cmd/hookpeer`). When the upstream
+ATL launcher implements the same contract, the hook plugs into
+`processBackend` below and this matrix turns green for the session backend
+too.
+
 ## What the ATL / WineDroid hooks need
 
 Both runtimes execute APKs as ordinary Linux processes (no emulator, no ADB,
 no container), so process management is already real. The two missing pieces
-are:
+are — and the no-adb driver hook defines their wire contract, so the
+upstream work is to speak that contract, not to invent one:
 
 1. **View tree dump** — the runtime must expose the app's view hierarchy in
    the `snapshot` response schema (classes, text, ids, bounds, flags).
