@@ -16,6 +16,7 @@ import (
 	"github.com/webdevshayan/agent-droid/core/cli"
 	"github.com/webdevshayan/agent-droid/core/device"
 	"github.com/webdevshayan/agent-droid/core/driver"
+	"github.com/webdevshayan/agent-droid/core/driver/noadb"
 	"github.com/webdevshayan/agent-droid/core/internal/protocol"
 	"github.com/webdevshayan/agent-droid/core/internal/runtime"
 	"github.com/webdevshayan/agent-droid/core/snapshot"
@@ -85,6 +86,9 @@ func Run(argv []string, stdout, stderr io.Writer, drv driver.Driver) int {
 func openDriver(cmd cli.Command) (driver.Driver, error) {
 	if cmd.Runtime == cli.RuntimeSim {
 		return driver.OpenSim(), nil
+	}
+	if cmd.Runtime == cli.RuntimeNoADB {
+		return noadb.Open(), nil
 	}
 	c, err := device.New(cmd.Serial, nil)
 	if err != nil {
