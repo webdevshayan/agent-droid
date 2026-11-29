@@ -16,12 +16,24 @@ import (
 	"time"
 
 	"github.com/webdevshayan/agent-droid/core/app"
+	"github.com/webdevshayan/agent-droid/core/driver/atlhook"
+	"github.com/webdevshayan/agent-droid/core/driver/noadb"
 )
 
-// TestMain doubles as the agentdroid entry point: child processes re-exec
-// this binary with AGENTDROID_TEST_APP=1 and argv passed straight to
-// app.Run — byte-for-byte the code path `go install` builds.
+// TestMain doubles as the agentdroid entry point AND the no-adb runtime
+// launcher: child processes re-exec this binary with AGENTDROID_TEST_APP=1
+// and argv passed straight to app.Run — byte-for-byte the code path
+// `go install` builds. With AGENTDROID_NOADB_TEST_PEER=1 and a hook
+// address as the first argument it starts as the reference ATL hook peer
+// instead, standing in for a launcher with its driver hook enabled. The
+// argument shape is what disambiguates the two: the no-adb driver spawns
+// its launcher with the hook address as argv[0]; no CLI verb looks like
+// that.
 func TestMain(m *testing.M) {
+	if os.Getenv("AGENTDROID_NOADB_TEST_PEER") == "1" && len(os.Args) > 1 &&
+		strings.HasPrefix(os.Args[1], noadb.HookAddrPrefix) {
+		os.Exit(atlhook.Main(os.Args[1:]))
+	}
 	if os.Getenv("AGENTDROID_TEST_APP") == "1" {
 		os.Exit(app.Run(os.Args[1:], os.Stdout, os.Stderr, nil))
 	}

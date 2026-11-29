@@ -105,20 +105,31 @@ func (r *ATL) Launch(apk string) error {
 	hook := HookAddrPrefix + newHookID()
 	args := cfg.substituteArgs(apk, hook)
 	cmd := exec.Command(cfg.bin, args...)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // launcher logs to the CLI's stderr
+	// The launcher must not inherit the CLI's stdio: a runtime holding the
+	// caller's pipes keeps every pipeline open for as long as the app runs
+	// (the session launcher hit the same trap). A dedicated 0600 log file
+	// keeps the diagnostics reachable and frees the pipes.
+	logf, lerr := os.CreateTemp("", "agentdroid-noadb-*.log")
+	if lerr != nil {
+		return fmt.Errorf("launch: create runtime log: %w", lerr)
+	}
+	logPath := logf.Name()
+	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
+		logf.Close()
 		return fmt.Errorf("launch: start %s: %w", cfg.bin, err)
 	}
+	logf.Close() // the child owns its descriptor from here on
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 
 	if err := awaitHook(hook, cmd, exited); err != nil {
 		stopChild(cmd, exited)
-		return fmt.Errorf("launch: %w", err)
+		return fmt.Errorf("launch: %w (runtime log: %s)", err, logPath)
 	}
 
-	st := noadbState{Version: stateVersion, PID: cmd.Process.Pid, Hook: hook, APK: apk}
+	st := noadbState{Version: stateVersion, PID: cmd.Process.Pid, Hook: hook, APK: apk, LogPath: logPath}
 	if err := saveState(st); err != nil {
 		stopChild(cmd, exited)
 		return fmt.Errorf("launch: %w", err)

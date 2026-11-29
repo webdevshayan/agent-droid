@@ -19,6 +19,7 @@ type noadbState struct {
 	PID     int    `json:"pid"`     // the spawned launcher process
 	Hook    string `json:"hook"`    // abstract socket address of the driver hook
 	APK     string `json:"apk"`
+	LogPath string `json:"log,omitempty"` // where the launcher's own logs go
 }
 
 // stateVersion is stamped into every state file the driver writes.
