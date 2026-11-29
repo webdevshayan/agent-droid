@@ -212,9 +212,13 @@ func (r *ATL) Close() error {
 	}
 	if r.live {
 		stopChild(r.cmd, r.exited)
-	} else {
+	} else if verifyRuntimePID(s.PID, s.APK) {
 		stopAttached(s.PID)
 	}
+	// else: the recorded PID is no longer the launcher — it exited and the
+	// PID was reused, or the entry is stale. Sending its process group our
+	// signals would hit an innocent process, so the kill is skipped and
+	// only the (already dead) session is cleared below.
 	if err := removeState(); err != nil {
 		return err
 	}

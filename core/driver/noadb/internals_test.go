@@ -6,8 +6,11 @@ package noadb
 // which drives the runtime through its public contract.
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/webdevshayan/agent-droid/core/internal/uitree"
 )
@@ -55,6 +58,41 @@ func TestTranslationRejectsImpossibleGeometry(t *testing.T) {
 	root := &uitree.Node{Class: "root", Bounds: uitree.Bounds{-1, 0, 10, 10}}
 	if err := uitree.Validate(root); err == nil {
 		t.Fatal("negative origins must fail validation before any XML is rendered")
+	}
+}
+
+func TestVerifyRuntimePIDChecksTheCommandLine(t *testing.T) {
+	apk := "/tmp/demo.apk"
+
+	// A live process whose command line carries the APK is accepted. Two
+	// commands keep the shell resident: dash exec-optimizes a single
+	// simple command, replacing its own command line (and dropping the
+	// APK argument) mid-flight.
+	probe := exec.Command("sh", "-c", "sleep 30; sleep 30", apk)
+	if err := probe.Start(); err != nil {
+		t.Fatalf("start probe: %v", err)
+	}
+	defer func() {
+		probe.Process.Kill()
+		probe.Wait()
+	}()
+	// Between fork and exec the child's /proc cmdline still shows the
+	// parent — poll until the child has exec'd instead of racing it.
+	deadline := time.Now().Add(2 * time.Second)
+	for !verifyRuntimePID(probe.Process.Pid, apk) {
+		if time.Now().After(deadline) {
+			t.Fatal("the launcher's own command line must verify")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// A process without the APK on its command line (this test binary) is
+	// rejected — the kill must never land on it.
+	if verifyRuntimePID(os.Getpid(), apk) {
+		t.Fatal("an unrelated process must not verify")
+	}
+	if verifyRuntimePID(0, apk) || verifyRuntimePID(-1, apk) {
+		t.Fatal("non-positive PIDs must not verify")
 	}
 }
 
