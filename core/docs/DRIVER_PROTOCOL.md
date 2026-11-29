@@ -12,9 +12,9 @@ cloud device farm, a custom emulator) only has to implement one Go interface.
 package driver // core/driver
 
 type Driver interface {
-    // Launch installs/starts the APK (adb: `install -r`; fake: session start).
+    // Launch installs/starts the APK (adb: `install -r`; sim: session start).
     Launch(apk string) error
-    // Close ends the session (adb: HOME key; fake: terminates the app).
+    // Close ends the session (adb: HOME key; sim: terminates the app).
     Close() error
     // Devices lists attached devices (adb only; others return an error).
     Devices() (string, error)
@@ -71,11 +71,11 @@ be honest screen coordinates in the driver's own space.
   Nth element. Drivers do not need to keep ref mappings; they need
   *consistent ordering between consecutive dumps of an unchanged screen*.
 - **One action per process.** Each `agentdroid` invocation is a fresh
-  process. Drivers that own session state (like `fake`) persist it
-  themselves — the fake driver writes a small JSON file (path override:
-  `AGENTDROID_FAKE_STATE` env var) and reloads it on the next invocation.
+  process. Drivers that own session state (like `sim`) persist it
+  themselves — the sim driver writes a small JSON file (path override:
+  `AGENTDROID_SIM_STATE` env var) and reloads it on the next invocation.
 - **Error contract.** Drivers must never panic and must return errors that
-  make sense to an agent ("no fake app running; run `… launch demo.apk`
+  make sense to an agent ("no sim app running; run `… launch demo.apk`
   first"). The CLI maps any error to exit code `1` with an `agentdroid:`
   prefix; malformed *arguments* are rejected earlier, at the parser, with
   exit code `2`.
@@ -89,7 +89,7 @@ be honest screen coordinates in the driver's own space.
 | Driver | Package | Notes |
 | --- | --- | --- |
 | `adb` | `core/device` + `core/driver` | real devices/emulators; `launch` = `install -r`, `close` = HOME key; output capped at 64 MiB per call, 60 s timeouts |
-| `fake` | `core/driver/fake.go` | in-process simulated app with three screens; persists session state to a JSON file; accepts Unicode input; generates deterministic PNG screenshots |
+| `sim` | `core/driver/sim.go` | in-process simulated app with three screens; persists session state to a JSON file; accepts Unicode input; generates deterministic PNG screenshots |
 
 ## Planned drivers
 
