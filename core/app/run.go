@@ -83,8 +83,8 @@ func Run(argv []string, stdout, stderr io.Writer, drv driver.Driver) int {
 
 // openDriver builds the driver the command asks for.
 func openDriver(cmd cli.Command) (driver.Driver, error) {
-	if cmd.Runtime == cli.RuntimeFake {
-		return driver.OpenFake(), nil
+	if cmd.Runtime == cli.RuntimeSim {
+		return driver.OpenSim(), nil
 	}
 	c, err := device.New(cmd.Serial, nil)
 	if err != nil {
@@ -192,10 +192,10 @@ func dispatch(d driver.Driver, cmd cli.Command, stdout, stderr io.Writer) error 
 			return err
 		}
 		fmt.Fprintf(stdout, "swiped %s (%d,%d) -> %s (%d,%d)\n", cmd.Ref, x1, y1, cmd.Ref2, x2, y2)
-		if _, isFake := d.(*driver.Fake); isFake {
+		if _, isFake := d.(*driver.Sim); isFake {
 			// Honesty over silent success: the simulated screens do not
 			// scroll, so say so instead of implying the swipe landed.
-			fmt.Fprintln(stderr, "agentdroid:: note: swipe is ignored by the fake runtime (simulated screens do not scroll)")
+			fmt.Fprintln(stderr, "agentdroid:: note: swipe is ignored by the sim runtime (simulated screens do not scroll)")
 		}
 
 	case cli.VerbScreenshot:

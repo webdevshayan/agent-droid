@@ -11,7 +11,7 @@ import (
 )
 
 // RT is the Driver view of one live runtime session. It adapts the session
-// protocol (the fake/ATL/WineDroid backends served by `agentdroid serve` on
+// protocol (the sim/ATL/WineDroid backends served by `agentdroid serve` on
 // an abstract Unix socket) onto the same driver.Driver contract as adb, so
 // dispatch, snapshot refs and the agent loop behave identically for every
 // runtime.

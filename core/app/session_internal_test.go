@@ -60,7 +60,7 @@ func TestSessionLaunchAdapterDies(t *testing.T) {
 // the parser rejects unknown verbs first — which is exactly why it must be
 // tested directly.
 func TestDispatchUnknownVerbIsAnError(t *testing.T) {
-	err := dispatch(&driver.Fake{}, cli.Command{Verb: cli.Verb("frobnicate")}, io.Discard, io.Discard)
+	err := dispatch(&driver.Sim{}, cli.Command{Verb: cli.Verb("frobnicate")}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "unimplemented command") {
 		t.Fatalf("unknown verb must error, got %v", err)
 	}

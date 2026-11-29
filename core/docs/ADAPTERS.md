@@ -71,7 +71,7 @@ test suite to re-exec its own binary).
 
 The CLI drives sessions through `driver.RT` (`core/driver/rt.go`), a
 `driver.Driver` implementation over the session client — the same contract
-as the adb and fake drivers. `agentdroid launch --session` spawns the
+as the adb and sim drivers. `agentdroid launch --session` spawns the
 daemon and hands it the APK; `snapshot/tap/type/screenshot/close
 --session` attach through `RT`, whose `Dump` renders the view tree as
 uiautomator-style XML so `core/snapshot` stays the single ref pipeline.

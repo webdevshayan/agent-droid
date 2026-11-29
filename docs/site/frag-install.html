@@ -9,7 +9,7 @@
   </div>
 
   <h3>Two runtimes</h3>
-  <p class="dim"><code>--runtime fake</code> needs nothing at all — it is a simulated app built into the binary, ideal for CI and for trying the agent loop. <code>--runtime adb</code> (default) drives real devices and emulators: download <i>Android platform-tools</i> from developer.android.com, put them on your <code>PATH</code>; Wi-Fi devices need <code>adb connect &lt;host&gt;</code> first. Other runtimes plug in via the driver protocol.</p>
+  <p class="dim"><code>--runtime sim</code> needs nothing at all — it is a simulated app built into the binary, ideal for CI and for trying the agent loop. <code>--runtime adb</code> (default) drives real devices and emulators: download <i>Android platform-tools</i> from developer.android.com, put them on your <code>PATH</code>; Wi-Fi devices need <code>adb connect &lt;host&gt;</code> first. Other runtimes plug in via the driver protocol.</p>
 
   <h3>Verify</h3>
   <pre>$ agentdroid --version

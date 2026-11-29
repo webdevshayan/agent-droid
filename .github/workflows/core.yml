@@ -47,19 +47,19 @@ jobs:
       # AGD-25: this smoke is wiring-only coverage — the "APK" is a synthetic
       # PK-header payload, not a real app, so the workflow says so instead of
       # implying a real install path is exercised.
-      - name: "Smoke run — in-process fake runtime (wiring-only: the APK is a synthetic PK-header payload, not a real app)"
+      - name: "Smoke run — in-process sim runtime (wiring-only: the APK is a synthetic PK-header payload, not a real app)"
         run: |
           set -e
           APK=/tmp/demo.apk && printf 'PK\x03\x04 demo payload' > "$APK"
-          /tmp/agentdroid --runtime fake launch "$APK"
-          /tmp/agentdroid --runtime fake snapshot | grep 'Sign in'
-          /tmp/agentdroid --runtime fake tap @e2
-          /tmp/agentdroid --runtime fake type 'demo@gmail.com'
-          /tmp/agentdroid --runtime fake tap @e3
-          /tmp/agentdroid --runtime fake snapshot | grep 'Welcome, demo@gmail.com'
-          /tmp/agentdroid --runtime fake screenshot > /tmp/shot.png
+          /tmp/agentdroid --runtime sim launch "$APK"
+          /tmp/agentdroid --runtime sim snapshot | grep 'Sign in'
+          /tmp/agentdroid --runtime sim tap @e2
+          /tmp/agentdroid --runtime sim type 'demo@gmail.com'
+          /tmp/agentdroid --runtime sim tap @e3
+          /tmp/agentdroid --runtime sim snapshot | grep 'Welcome, demo@gmail.com'
+          /tmp/agentdroid --runtime sim screenshot > /tmp/shot.png
           test "$(od -An -tx1 -N4 /tmp/shot.png | tr -d ' \n')" = "89504e47"
-          /tmp/agentdroid --runtime fake close
+          /tmp/agentdroid --runtime sim close
 
       - name: Smoke run — runtime session daemon (zero-storage socket)
         run: |

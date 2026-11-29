@@ -2,7 +2,7 @@ package tests_test
 
 // End-to-end session flow (ported from the standalone CLI): every command
 // is a fresh process — this test binary re-entering app.Run via TestMain —
-// and the adapter daemon is a separate process serving the fake runtime
+// and the adapter daemon is a separate process serving the sim runtime
 // over its abstract unix socket. No files, no device, no emulator: exactly
 // the contract a real ATL/WineDroid adapter must satisfy.
 
@@ -62,7 +62,7 @@ func newSessionName(t *testing.T) string {
 func makeSessionApk(t *testing.T) string {
 	t.Helper()
 	p := t.TempDir() + "/demo.apk"
-	if err := os.WriteFile(p, []byte("PK\x03\x04 fake apk payload"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte("PK\x03\x04 sim apk payload"), 0o644); err != nil {
 		t.Fatalf("write apk: %v", err)
 	}
 	return p
@@ -88,7 +88,7 @@ func TestSessionLaunchSnapshotTapTypeScreenshotClose(t *testing.T) {
 		t.Fatalf("duplicate launch: code=%d stderr=%q", code, stderr)
 	}
 
-	// snapshot: six bounded nodes of the fake login screen, refs assigned
+	// snapshot: six bounded nodes of the sim login screen, refs assigned
 	// by the shared snapshot pipeline (@e1 root … @e6 sign-in button).
 	stdout, _, code = runAppCLI(t, "snapshot", "--session", session)
 	if code != 0 {

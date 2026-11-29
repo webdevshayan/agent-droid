@@ -3,7 +3,7 @@
 `agentdroid` turns an Android app's view tree into numbered element refs
 (`@e1`–`@eN`) that an AI agent reads as text and acts on deterministically.
 It talks to **drivers**: the built-in `adb` driver drives real devices and
-emulators; the built-in `fake` driver is a simulated app that needs no
+emulators; the built-in `sim` driver is a simulated app that needs no
 device, no adb and no emulator at all. Third-party runtimes (Android
 Translation Layer, WineDroid, …) implement the same contract — see
 [docs/DRIVER_PROTOCOL.md](docs/DRIVER_PROTOCOL.md).
@@ -13,7 +13,7 @@ Standard library only. One static binary. No configuration files, no API keys.
 ## Install
 
 Requirements: **Go 1.22+**. The `adb` driver additionally needs Android
-platform-tools (`adb`) on `PATH`; the `fake` driver needs nothing.
+platform-tools (`adb`) on `PATH`; the `sim` driver needs nothing.
 
 ```sh
 go install github.com/webdevshayan/agent-droid/core/cmd/agentdroid@latest
@@ -23,25 +23,25 @@ agentdroid --version
 ## Try it in 30 seconds
 
 ```console
-$ agentdroid --runtime fake launch demo.apk
+$ agentdroid --runtime sim launch demo.apk
 launched demo.apk
 
-$ agentdroid --runtime fake snapshot
+$ agentdroid --runtime sim snapshot
 @e1  android.widget.TextView  text="Demo App"  id=demo:id/title  bounds=[0,0][1080,140]  center=(540,70)
 @e2  android.widget.EditText  text=""  id=demo:id/username  clickable  bounds=[54,200][1026,320]  center=(540,260)
 @e3  android.widget.Button  text="Sign in"  id=demo:id/signin  clickable  bounds=[340,400][740,520]  center=(540,460)
 @e4  android.widget.Button  text="About"  id=demo:id/about  clickable  bounds=[340,560][740,680]  center=(540,620)
 
-$ agentdroid --runtime fake tap @e2
+$ agentdroid --runtime sim tap @e2
 tapped @e2 at (540,260)
 
-$ agentdroid --runtime fake type "demo@gmail.com"
+$ agentdroid --runtime sim type "demo@gmail.com"
 typed 14 bytes
 
-$ agentdroid --runtime fake tap @e3
+$ agentdroid --runtime sim tap @e3
 tapped @e3 at (540,460)
 
-$ agentdroid --runtime fake snapshot
+$ agentdroid --runtime sim snapshot
 @e1  android.widget.TextView  text="Welcome, demo@gmail.com"  ...
 ```
 
@@ -50,8 +50,8 @@ $ agentdroid --runtime fake snapshot
 | Command | Effect |
 | --- | --- |
 | `agentdroid devices` | list attached devices (adb runtime; fails with a clear error if none) |
-| `agentdroid launch <path.apk>` | adb: validate then `install -r` the APK · fake: start the simulated app |
-| `agentdroid close` | adb: send HOME (app stays installed, backgrounded) · fake: end the session |
+| `agentdroid launch <path.apk>` | adb: validate then `install -r` the APK · sim: start the simulated app |
+| `agentdroid close` | adb: send HOME (app stays installed, backgrounded) · sim: end the session |
 | `agentdroid snapshot` | dump the screen; print one line per element with valid bounds, with its ref |
 | `agentdroid snapshot --xml` | print the raw view-tree XML instead |
 | `agentdroid tap @eN` | tap the element's center |
@@ -61,7 +61,7 @@ $ agentdroid --runtime fake snapshot
 | `agentdroid screenshot [--out <path>]` | capture a PNG — without `--out` the PNG goes to stdout, so `agentdroid screenshot > screen.png` works |
 | `agentdroid clear @eN` | focus the element, move-end, then a bounded DEL sweep (40 chars) |
 | `agentdroid back` / `agentdroid home` | system navigation keys |
-| `agentdroid --runtime fake <cmd>` | run against the simulated app |
+| `agentdroid --runtime sim <cmd>` | run against the simulated app |
 | `agentdroid --runtime adb <cmd>` | explicit adb mode (the default) |
 | `agentdroid --serial <id> <cmd>` | target a specific device (adb; short form `-s`) |
 | `agentdroid help`, `agentdroid --version` | usage text / build version |
@@ -108,12 +108,12 @@ which means:
   (`& ; | < > $ ` " ' \`), control characters and non-ASCII are rejected with
   exit `1` — an allowlist is the only way to guarantee no injection into the
   device-side shell.
-- The **fake driver** accepts Unicode (it never touches a shell); XML
+- The **sim driver** accepts Unicode (it never touches a shell); XML
   metacharacters in text are escaped in dumps and survive parsing verbatim.
 - Newlines are not supported by `input text`; split text across `type` +
   `keyevent 66` steps, or use `clear`/app-level controls.
 
-## Runtime sessions (ATL, WineDroid, fake — zero storage)
+## Runtime sessions (ATL, WineDroid, sim — zero storage)
 
 Beyond the in-process runtimes above, `launch --session` runs a runtime as a
 **detached daemon**: the session lives in the daemon's memory and its abstract
@@ -139,12 +139,12 @@ $ agentdroid close --session s1
 - `agentdroid serve --backend <rt> --session <name> [--stdio]` serves a
   session directly (this is what `launch --session` spawns; `--stdio` speaks
   the same protocol on stdin/stdout for embedding).
-- **Two simulated apps, two names.** The in-process `--runtime fake` demo
+- **Two simulated apps, two names.** The in-process `--runtime sim` demo
   app (three screens, JSON state, `demo:id/username` refs) and the session
   `--runtime fake-login` login app (zero-storage, email/password,
   `demo:id/email` refs) are different programs on purpose — sharing one
   name for two different view trees made every documented ref work only by
-  coincidence. Use `fake` for the no-device agent loop, `fake-login` when
+  coincidence. Use `sim` for the no-device agent loop, `fake-login` when
   the app must survive across CLI invocations as a daemon.
 - Adapter status matrix and the upstream hooks ATL/WineDroid still need:
   [docs/ADAPTERS.md](docs/ADAPTERS.md); the session wire protocol:
@@ -156,7 +156,7 @@ Z.ai agent mode, Claude Code, Cursor, Codex CLI, Aider, or your own harness —
 anything that can run a shell command and read stdout:
 
 1. **Discover**: `agentdroid devices` — confirm a device; use `--serial` with
-   several. (Skip entirely with `--runtime fake`.)
+   several. (Skip entirely with `--runtime sim`.)
 2. **Read**: `agentdroid snapshot` — every line is one decision candidate.
 3. **Act**: `tap @eN`, `type "…"`, `swipe @eA @eB`, `clear @eN`, `back`,
    `home`, `launch`, `close`. Branch on the exit code.
@@ -208,8 +208,8 @@ output — is treated as untrusted:
   user: any process running as the *same* user can still talk to a session.
   On a shared account, treat same-user processes as trusted and never run
   untrusted code under the account that owns sessions.
-- **Fake runtime state** is a JSON file under the user's cache directory
-  (`AGENTDROID_FAKE_STATE` overrides), written with `0600` permissions,
+- **Sim runtime state** is a JSON file under the user's cache directory
+  (`AGENTDROID_SIM_STATE` overrides), written with `0600` permissions,
   guarded by an advisory flock so concurrent invocations serialize instead
   of last-write-winning.
 
@@ -234,7 +234,7 @@ Layout:
 core/cli/        argv parser (pure, fuzzed)
 core/snapshot/   view-tree XML parser + ref resolution (fuzzed)
 core/device/     adb wrapper: timeouts, output caps, charset allowlist
-core/driver/     the Driver contract + adb, fake and session (RT) drivers
+core/driver/     the Driver contract + adb, sim and session (RT) drivers
 core/app/        dispatch, exit codes, session launcher, help text
 core/internal/   session engine: protocol (NDJSON), runtime (serve/backends), uitree
 core/cmd/agentdroid/  entry point
@@ -243,7 +243,7 @@ docs/site/       landing page (static HTMX, no build step)
 ```
 
 CI runs vet, the full suite, a 90% coverage gate over `core/`, a fuzz smoke
-per parser, and a no-device smoke of the fake runtime on every push.
+per parser, and a no-device smoke of the sim runtime on every push.
 
 ## Roadmap
 
