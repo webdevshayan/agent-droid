@@ -10,11 +10,15 @@ It runs in two modes:
 - **`--runtime sim`** — a simulated app built into the binary. No physical
   phone, no emulator images, no ADB, no Docker, no API keys, no paid
   services. The whole agent loop runs anywhere Go runs, in seconds.
+- **`--runtime no-adb`** — runs an APK through the Android Translation
+  Layer as a plain Linux process: a real app, still no ADB, no device and
+  no emulator. Needs an ATL launcher on `PATH` (or
+  `AGENTDROID_NOADB_BIN`); with the bundled reference hook peer
+  (`core/cmd/hookpeer`) the loop runs out of the box on any Linux box.
 - **`--runtime adb`** (default) — real devices and emulators over adb.
 
-Additional free, open-source runtimes (Android Translation Layer, WineDroid)
-plug into the same contract — see
-[`core/docs/DRIVER_PROTOCOL.md`](core/docs/DRIVER_PROTOCOL.md).
+WineDroid and other free, open-source runtimes plug into the same
+contract — see [`core/docs/DRIVER_PROTOCOL.md`](core/docs/DRIVER_PROTOCOL.md).
 
 ## Layout
 
