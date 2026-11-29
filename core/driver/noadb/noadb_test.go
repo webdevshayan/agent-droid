@@ -70,6 +70,7 @@ type stateFile struct {
 	PID     int    `json:"pid"`
 	Hook    string `json:"hook"`
 	APK     string `json:"apk"`
+	LogPath string `json:"log"`
 }
 
 func readStateFile(t *testing.T) stateFile {
@@ -172,10 +173,14 @@ func TestLifecycleLaunchDumpTapTypeScreenshotClose(t *testing.T) {
 	t.Cleanup(func() { _ = r.Close() })
 
 	// The state file must carry the live PID and the hook address so the
-	// next agentdroid process can re-attach.
+	// next agentdroid process can re-attach, plus where the runtime's own
+	// logs went.
 	st := readStateFile(t)
 	if st.PID <= 0 || !strings.HasPrefix(st.Hook, noadb.HookAddrPrefix) {
 		t.Fatalf("state after launch = %+v", st)
+	}
+	if st.LogPath == "" {
+		t.Fatal("launch must persist the runtime log path")
 	}
 	if syscall.Kill(st.PID, 0) != nil {
 		t.Fatalf("runtime pid %d must be alive after launch", st.PID)
