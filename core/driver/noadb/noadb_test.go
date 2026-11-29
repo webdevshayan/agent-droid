@@ -8,6 +8,7 @@ package noadb_test
 // internals_test.go.
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"image/png"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/webdevshayan/agent-droid/core/driver/atlhook"
 	"github.com/webdevshayan/agent-droid/core/driver/noadb"
@@ -320,8 +322,21 @@ func TestReattachAcrossDriverInstances(t *testing.T) {
 	if err := r2.Close(); err != nil {
 		t.Fatalf("Close via re-attached driver: %v", err)
 	}
-	if _, err := r1.Dump(); err == nil || !strings.Contains(err.Error(), "no no-adb app running") {
-		t.Fatalf("Dump after close = %v", err)
+	// The peer exits on close; inside the process that launched it it may
+	// linger for one scheduling instant as an unreaped zombie (the parent
+	// here is the test process — a real re-attaching CLI process would see
+	// the launcher re-parented and reaped by init immediately). The
+	// no-session error must arrive as soon as the runtime is truly gone.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		_, err := r1.Dump()
+		if err != nil && strings.Contains(err.Error(), "no no-adb app running") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Dump after close = %v, want the no-session error", err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -392,6 +407,11 @@ func startCannedHook(t *testing.T, resp *noadb.HookResponse) net.Listener {
 			if err != nil {
 				return
 			}
+			// Read the request line before answering: replying before the
+			// client has written would make the client's write land on a
+			// closed socket (RST → broken pipe) — a test artifact, not
+			// hook behavior.
+			_, _, _ = bufio.NewReader(conn).ReadLine()
 			line, _ := json.Marshal(resp)
 			_, _ = conn.Write(append(line, '\n'))
 			conn.Close()
