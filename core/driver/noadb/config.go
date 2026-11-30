@@ -69,7 +69,7 @@ const (
 // upstream project instead of a generic failure.
 var ErrATLMissing = errors.New(
 	"no-adb runtime requires Android Translation Layer; " +
-		"install it from https://gitlab.com/android_translation_layer/atl")
+		"install it from https://gitlab.com/android_translation_layer/android_translation_layer")
 
 // ErrArgsTemplate is returned when the launcher argument template cannot
 // carry the APK path.
