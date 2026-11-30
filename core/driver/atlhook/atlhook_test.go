@@ -13,6 +13,7 @@ import (
 	"image/color"
 	"image/png"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +67,21 @@ func TestMainRejectsBadInvocations(t *testing.T) {
 		if code := Main(argv); code != 2 {
 			t.Fatalf("Main(case %d %v) = %d, want 2", i, argv, code)
 		}
+	}
+}
+
+func TestMainReportsABusyHookAddress(t *testing.T) {
+	apk := filepath.Join(t.TempDir(), "demo.apk")
+	if err := os.WriteFile(apk, []byte("PK\x03\x04 demo payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", "@agentdroid-noadb-hookpeer-busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if code := Main([]string{"@agentdroid-noadb-hookpeer-busy", apk}); code != 1 {
+		t.Fatalf("Main on an occupied address = %d, want 1", code)
 	}
 }
 
@@ -235,13 +251,6 @@ func TestRenderFramePerScreen(t *testing.T) {
 			t.Fatalf("screen %d header pixel = %v", screen, got)
 		}
 	}
-}
-
-// serveRequests runs serveConn on conn with the shared shutdown and returns
-// when the handler returns.
-func serveRequests(t *testing.T, p *peer, conn net.Conn, shutdown func()) {
-	t.Helper()
-	go p.serveConn(conn, shutdown)
 }
 
 func request(t *testing.T, conn net.Conn, req noadb.HookRequest) *noadb.HookResponse {
