@@ -395,3 +395,37 @@ func TestLaunchKillsTheRuntimeWhenStateCannotPersist(t *testing.T) {
 		t.Fatalf("the failed launch must not leave live state: %+v", r.state)
 	}
 }
+
+func TestLaunchReportsAStartFailure(t *testing.T) {
+	// A launcher that LookPath accepts but exec always rejects: a file
+	// whose interpreter does not exist. The start failure must surface
+	// with the binary name, not a panic.
+	bin := filepath.Join(t.TempDir(), "launcher")
+	if err := os.WriteFile(bin, []byte("#!/no/such/interpreter\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvBin, bin)
+	t.Setenv(EnvState, filepath.Join(t.TempDir(), "state.json"))
+	apk := filepath.Join(t.TempDir(), "demo.apk")
+	if err := os.WriteFile(apk, []byte("PK\x03\x04 demo payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Open()
+	err := r.Launch(apk)
+	if err == nil || !strings.Contains(err.Error(), "start") {
+		t.Fatalf("Launch = %v, want the start failure", err)
+	}
+}
+
+func TestCallHookReportsADialFailure(t *testing.T) {
+	addr := HookAddrPrefix + "nothing-listens-here"
+	_, err := callHook(addr, HookRequest{Op: HookOpSnapshot}, 2*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "connect driver hook") {
+		t.Fatalf("callHook = %v, want a connect failure", err)
+	}
+}
+
+func TestStopAttachedIgnoresNonPositivePIDs(t *testing.T) {
+	stopAttached(0)
+	stopAttached(-7)
+}

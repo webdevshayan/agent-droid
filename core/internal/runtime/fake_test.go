@@ -267,3 +267,15 @@ func makeApkAt(t *testing.T, name string) string {
 	}
 	return p
 }
+
+func TestFakeBackendStopIsSafeFromAnyState(t *testing.T) {
+	// Stop must be callable repeatedly and before anything exists: it owns
+	// no process in the simulated backend, so it is a no-op that must
+	// never panic or mutate app state.
+	b := NewFakeBackend("")
+	b.Stop()
+	b.Stop()
+	if resp := b.Snapshot(); resp.OK || resp.Error == "" {
+		t.Fatalf("Snapshot after Stop = %+v, want the no-app error response", resp)
+	}
+}
