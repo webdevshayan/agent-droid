@@ -6,9 +6,13 @@ package noadb
 // which drives the runtime through its public contract.
 
 import (
+	"bufio"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -111,5 +115,283 @@ func TestHookIDsAreUniqueAndHex(t *testing.T) {
 				t.Fatalf("hook id %q is not hex", id)
 			}
 		}
+	}
+}
+
+func TestStatePathDefaultLandsInTheCacheDir(t *testing.T) {
+	old, had := os.LookupEnv(EnvState)
+	os.Unsetenv(EnvState)
+	t.Cleanup(func() {
+		if had {
+			os.Setenv(EnvState, old)
+		} else {
+			os.Unsetenv(EnvState)
+		}
+	})
+	p := statePath()
+	if !strings.Contains(p, "noadb-state.json") {
+		t.Fatalf("default state path = %q", p)
+	}
+}
+
+func TestStatePathFallsBackToTempWithoutAHome(t *testing.T) {
+	oldHome, hadHome := os.LookupEnv("HOME")
+	oldXDG, hadXDG := os.LookupEnv("XDG_CACHE_HOME")
+	os.Unsetenv("HOME")
+	os.Unsetenv("XDG_CACHE_HOME")
+	os.Unsetenv(EnvState)
+	t.Cleanup(func() {
+		if hadHome {
+			os.Setenv("HOME", oldHome)
+		}
+		if hadXDG {
+			os.Setenv("XDG_CACHE_HOME", oldXDG)
+		}
+		os.Unsetenv(EnvState)
+	})
+	// Headless containers without a HOME must not crash the driver: the
+	// state path degrades into the OS temp dir.
+	if p := statePath(); !strings.HasPrefix(p, os.TempDir()) {
+		t.Fatalf("state path without a cache dir = %q, want it under %s", p, os.TempDir())
+	}
+}
+
+func TestStateLockDegradesGracefullyWhenFilesFail(t *testing.T) {
+	dir := t.TempDir()
+	// A directory at the lock path: opening the lock file must fail and
+	// the lock must degrade to nil, not crash the command.
+	blocker := filepath.Join(dir, "state.json.lock")
+	if err := os.MkdirAll(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if l := acquireStateLock(filepath.Join(dir, "state.json")); l != nil {
+		t.Fatal("a lock path that cannot be opened must degrade to nil")
+	}
+	// A state path under a FILE: creating the lock's parent fails too.
+	file := filepath.Join(dir, "blocker2")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l := acquireStateLock(filepath.Join(file, "state.json")); l != nil {
+		t.Fatal("an uncreatable lock parent must degrade to nil")
+	}
+}
+
+func TestHookErrorOnFailHandlesMissingResponses(t *testing.T) {
+	if err := hookErrorOnFail(nil); err == nil {
+		t.Fatal("a nil response must be an error, not a success")
+	}
+}
+
+// spawnSleeper starts a long-lived child in its own process group and
+// returns a reap func.
+func spawnSleeper(t *testing.T, script string) (*exec.Cmd, <-chan error, func()) {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleeper: %v", err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	return cmd, exited, func() {
+		select {
+		case <-exited:
+		case <-time.After(3 * time.Second):
+			_ = cmd.Process.Kill()
+		}
+	}
+}
+
+func TestStopAttachedTerminatesTheProcessGroup(t *testing.T) {
+	cmd, exited, reap := spawnSleeper(t, "sleep 30; sleep 30")
+	defer reap()
+	pid := cmd.Process.Pid
+	if !pidAlive(pid) {
+		t.Fatal("sleeper must be alive before the stop")
+	}
+	stopAttached(pid)
+	select {
+	case <-exited:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stopAttached must terminate the process group")
+	}
+}
+
+func TestStopAttachedEscalatesToSIGKILL(t *testing.T) {
+	cmd, exited, reap := spawnSleeper(t, "trap '' TERM; sleep 30; sleep 30")
+	defer reap()
+	pid := cmd.Process.Pid
+	stopAttached(pid) // TERM is trapped; the escalation ladder SIGKILLs
+	select {
+	case <-exited:
+	case <-time.After(6 * time.Second):
+		t.Fatal("SIGKILL escalation must terminate the trapped process group")
+	}
+	_ = pid
+}
+
+func TestStopChildEscalatesToSIGKILL(t *testing.T) {
+	// A trailing builtin keeps the shell resident: dash exec-optimizes a
+	// script ending in a simple command, which would drop the trap.
+	cmd, exited, reap := spawnSleeper(t, "trap '' TERM; sleep 30; :")
+	defer reap()
+	// stopChild consumes the reaper result itself: when it returns, the
+	// child is reaped, TERM-trapping or not.
+	stopChild(cmd, exited)
+	if pidAlive(cmd.Process.Pid) {
+		t.Fatal("stopChild must reap even a TERM-trapping child")
+	}
+}
+
+func TestStopChildReturnsImmediatelyForACompliantChild(t *testing.T) {
+	cmd, exited, reap := spawnSleeper(t, "sleep 30")
+	defer reap()
+	stopChild(cmd, exited) // TERM is honored; the fast path reaps at once
+	if pidAlive(cmd.Process.Pid) {
+		t.Fatal("a TERM-compliant child must be gone when stopChild returns")
+	}
+}
+
+func TestAwaitHookReportsAnExitedLauncher(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	err := awaitHook(HookAddrPrefix+"never-opens", cmd, exited)
+	if err == nil || !strings.Contains(err.Error(), "exited before its driver hook became reachable") {
+		t.Fatalf("awaitHook = %v, want the exited-launcher error", err)
+	}
+}
+
+// swallowHook accepts connections, reads the request line, and closes
+// without ever answering — the client must then see a clean EOF, not the
+// reset that closing before the read produces.
+func swallowHook(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("unix", HookAddrPrefix+"swallow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _, _ = bufio.NewReader(conn).ReadLine()
+			conn.Close()
+		}
+	}()
+	return ln
+}
+
+// garbageHook accepts connections and answers one malformed line.
+func garbageHook(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("unix", HookAddrPrefix+"garbage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Write([]byte("this is not json\n"))
+			conn.Close()
+		}
+	}()
+	return ln
+}
+
+func TestCallHookReportsAConnectionClosedWithoutAnAnswer(t *testing.T) {
+	ln := swallowHook(t)
+	_, err := callHook(ln.Addr().String(), HookRequest{Op: HookOpSnapshot}, 3*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "closed the connection before answering") {
+		t.Fatalf("callHook = %v, want the silent-close error", err)
+	}
+}
+
+func TestCallHookReportsMalformedResponses(t *testing.T) {
+	ln := garbageHook(t)
+	_, err := callHook(ln.Addr().String(), HookRequest{Op: HookOpSnapshot}, 3*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "decode hook response") {
+		t.Fatalf("callHook = %v, want a decode failure", err)
+	}
+}
+
+func TestHookErrorWithoutAMessage(t *testing.T) {
+	err := hookError(&HookResponse{OK: false})
+	if err == nil || !strings.Contains(err.Error(), "without an error message") {
+		t.Fatalf("hookError = %v", err)
+	}
+}
+
+func TestRemoveStateSurfacesRemovalFailures(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "state.json")
+	t.Setenv(EnvState, p)
+	// A non-empty directory at the state path cannot be removed.
+	inner := filepath.Join(p, "occupied")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inner, "blocker"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeState(); err == nil {
+		t.Fatal("removing a non-empty directory must fail, not silently succeed")
+	}
+}
+
+func TestVerifyRuntimePIDRejectsAReapedProcess(t *testing.T) {
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	// Whether the PID is gone or instantly reused by something else, it
+	// carries our APK path on its command line in neither case.
+	if verifyRuntimePID(dead.Process.Pid, "/tmp/demo.apk") {
+		t.Fatalf("reaped pid %d must not verify", dead.Process.Pid)
+	}
+}
+
+func TestLaunchKillsTheRuntimeWhenStateCannotPersist(t *testing.T) {
+	// The launcher binds instantly (this test binary as the peer), but the
+	// state file cannot be written: launch must kill the freshly spawned
+	// runtime instead of leaking it.
+	dir := t.TempDir()
+	p := filepath.Join(dir, "state.json")
+	t.Setenv(EnvState, p)
+	if err := os.MkdirAll(filepath.Join(p, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p, "occupied", "blocker"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTDROID_NOADB_TEST_PEER", "1")
+	t.Setenv(EnvBin, exe)
+	t.Setenv(EnvArgs, "{hook} {apk}")
+	apk := filepath.Join(t.TempDir(), "demo.apk")
+	if err := os.WriteFile(apk, []byte("PK\x03\x04 demo payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Open()
+	err = r.Launch(apk)
+	if err == nil || !strings.Contains(err.Error(), "no-adb state write failed") {
+		t.Fatalf("Launch = %v, want the state-write failure", err)
+	}
+	if r.state.PID != 0 {
+		t.Fatalf("the failed launch must not leave live state: %+v", r.state)
 	}
 }
