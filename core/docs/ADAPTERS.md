@@ -37,10 +37,14 @@ in-process `--runtime no-adb` driver (`core/driver/noadb`) spawns the ATL
 launcher and consumes its **driver hook** — an NDJSON endpoint on an
 abstract Unix socket carrying the view tree, input events and PNG frames
 (contract: `core/driver/noadb/hook.go`; reference implementation:
-`core/driver/atlhook`, runnable via `core/cmd/hookpeer`). When the upstream
-ATL launcher implements the same contract, the hook plugs into
-`processBackend` below and this matrix turns green for the session backend
-too.
+`core/driver/atlhook`, runnable via `core/cmd/hookpeer`). The upstream side
+is no longer hypothetical: **a working patch ships in
+`core/driver/noadb/atl/`** — it turns the ATL launcher into a driver-hook
+endpoint (new `--agentdroid-driver=<address>` flag, loopback-TCP Java hook
+plus an abstract-socket relay in the launcher). Build it with
+`core/driver/noadb/atl/setup_atl.sh` (userspace, no root), put
+`android-translation-layer` on PATH, and the no-adb runtime drives real APKs
+end to end; see `core/driver/noadb/atl/README.md`.
 
 ## What the ATL / WineDroid hooks need
 
@@ -51,10 +55,9 @@ upstream work is to speak that contract, not to invent one:
 
 1. **View tree dump** — the runtime must expose the app's view hierarchy in
    the `snapshot` response schema (classes, text, ids, bounds, flags).
-   * For ATL this is tractable upstream: ATL implements the Android view
-     system natively, so its launcher can walk the widget tree it already
-     owns and print it as JSON (a new `--agentdroid-driver` flag or an
-     environment switch is enough — the adapter picks it up and proxies).
+   * For ATL this is done: the shipped patch (`core/driver/noadb/atl/`)
+     makes the launcher serve the tree through the
+     `--agentdroid-driver=<address>` hook — the adapter only consumes it.
    * For WineDroid the equivalent hook is a small patch in its window
      management layer.
 2. **Framebuffer capture** — the runtime must return the current frame as PNG
@@ -70,7 +73,7 @@ protocol, refs, rendering and tests stay untouched.
 
 | Variable                  | Effect                                        |
 | ------------------------- | --------------------------------------------- |
-| `AGENTDROID_ATL_BIN`      | ATL launcher binary (default: `android-launcher` in PATH) |
+| `AGENTDROID_ATL_BIN`      | ATL launcher binary (default: `android-translation-layer` in PATH) |
 | `AGENTDROID_ATL_ARGS`     | Argument template for the launcher; `{apk}` is substituted (default: `{apk}`) |
 | `AGENTDROID_WINEDROID_BIN`| WineDroid launcher binary (default: `winedroid` in PATH) |
 | `AGENTDROID_WINEDROID_ARGS`| Argument template (default: `{apk}`)         |
