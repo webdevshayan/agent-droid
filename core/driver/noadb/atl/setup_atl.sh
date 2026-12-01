@@ -53,8 +53,8 @@ if [ ! -f "$SYS/usr/include/gtk-4.0/gtk/gtk.h" ]; then
 fi
 
 # --- common environment ----------------------------------------------------
-export PATH="$SYS/usr/bin:$PREFIX/bin:$PATH"
 export JAVA_HOME="$SYS/usr/lib/jvm/java-21-openjdk-amd64"
+export PATH="$JAVA_HOME/bin:$SYS/usr/bin:$PREFIX/bin:$PATH"
 export PKG_CONFIG_PATH="$SYS/usr/lib/$ARCH_LIB/pkgconfig:$SYS/usr/lib/pkgconfig:$SYS/usr/share/pkgconfig"
 export CPPFLAGS="-I$SYS/usr/include -I$SYS/usr/include/$ARCH_LIB"
 export CFLAGS="-I$SYS/usr/include -I$SYS/usr/include/$ARCH_LIB -O2"
