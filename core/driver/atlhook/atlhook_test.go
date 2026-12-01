@@ -33,6 +33,7 @@ func TestParseArgs(t *testing.T) {
 	}{
 		{"flag form", []string{"--agentdroid-driver=@h1", "demo.apk"}, "@h1", "demo.apk", false},
 		{"bare form", []string{"@h2", "demo.apk"}, "@h2", "demo.apk", false},
+		{"filesystem socket form", []string{"/tmp/agentdroid-noadb-x/hook.sock", "demo.apk"}, "/tmp/agentdroid-noadb-x/hook.sock", "demo.apk", false},
 		{"no address", []string{"demo.apk"}, "", "", true},
 		{"no apk", []string{"@h3"}, "", "", true},
 		{"two apks", []string{"@h4", "a.apk", "b.apk"}, "", "", true},
@@ -51,6 +52,26 @@ func TestParseArgs(t *testing.T) {
 				t.Fatalf("parseArgs(%v) = %q, %q, %v", tc.argv, addr, apk, err)
 			}
 		})
+	}
+}
+
+func TestIsHookAddr(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"@agentdroid-noadb-x", true},               // abstract form
+		{"--agentdroid-driver=@h1", true},           // flag form
+		{"/tmp/agentdroid-noadb-x/hook.sock", true}, // the driver's per-launch socket
+		{"/tmp/demo.apk", false},                    // an APK is never a hook address
+		{"demo.apk", false},                         // relative paths are not addresses
+		{"launch", false},                           // and neither is a CLI verb
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := IsHookAddr(tc.in); got != tc.want {
+			t.Errorf("IsHookAddr(%q) = %v, want %v", tc.in, got, tc.want)
+		}
 	}
 }
 
