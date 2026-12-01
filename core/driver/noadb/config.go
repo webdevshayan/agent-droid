@@ -34,8 +34,10 @@ const (
 	// are substituted at launch.
 	EnvArgs = "AGENTDROID_NOADB_ARGS"
 
-	// DefaultLauncher is the ATL launcher binary looked up in PATH.
-	DefaultLauncher = "android-launcher"
+	// DefaultLauncher is the ATL launcher binary looked up in PATH. This is
+	// the name upstream installs (gitlab.com/android_translation_layer/
+	// android_translation_layer); override with EnvBin for other setups.
+	DefaultLauncher = "android-translation-layer"
 	// DefaultArgsTemplate enables the driver hook on launchers that support
 	// it and hands over the APK. The flag name matches docs/ADAPTERS.md.
 	DefaultArgsTemplate = "--agentdroid-driver={hook} {apk}"
