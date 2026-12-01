@@ -62,6 +62,18 @@ HUNKS = [
         '\t\tSlog.i(TAG, "- onDestroy - yay!");\n\t\tandroid.atl.AgentDroidDriver.onActivityDestroyed(this);\n',
         "activity registry: untrack activities at destruction",
     ),
+    (
+        "src/api-impl-jni/app/android_app_Activity.c",
+        "static void activity_update_current(JNIEnv *env)\n{\n\tjobject activity_new = activity_backlog ? g_list_first(activity_backlog)->data : NULL;",
+        "static void activity_update_current(JNIEnv *env)\n{\n\t/* re-entrancy guard: pumping GTK events from inside a lifecycle callback\n\t * (WebView init does) can re-enter here and run onStart/onResume while\n\t * the app's onCreate is still on the stack - androidx then refuses the\n\t * app's lifecycle registration. The outer call finishes the work. */\n\tstatic gboolean updating = FALSE;\n\tif (updating)\n\t\treturn;\n\tupdating = TRUE;\n\tjobject activity_new = activity_backlog ? g_list_first(activity_backlog)->data : NULL;",
+        "activity_update_current: guard against re-entrant lifecycle dispatch",
+    ),
+    (
+        "src/api-impl-jni/app/android_app_Activity.c",
+        "\t\tif (activity_new && _GET_BOOL_FIELD(activity_new, \"finishing\"))\n\t\t\treturn;",
+        "\t\tif (activity_new && _GET_BOOL_FIELD(activity_new, \"finishing\")) {\n\t\t\tupdating = FALSE;\n\t\t\treturn;\n\t\t}",
+        "activity_update_current: clear the guard on the early return",
+    ),
 ]
 
 # new files copied alongside this script

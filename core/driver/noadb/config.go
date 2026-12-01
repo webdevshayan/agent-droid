@@ -60,7 +60,10 @@ const (
 // launcher that never opens its hook must fail with a message, not hang the
 // CLI forever.
 const (
-	launchHookDeadline = 10 * time.Second
+	// ART's first boot compiles the boot image and the app dex (dex2oat)
+	// before the launcher reaches the hook startup — measured at 9-20 s
+	// even on a warm cache, so 10 s false-negatived every real launch.
+	launchHookDeadline = 45 * time.Second
 	hookCallTimeout    = 5 * time.Second
 	closeHookTimeout   = 2 * time.Second
 	closeGrace         = 2 * time.Second
