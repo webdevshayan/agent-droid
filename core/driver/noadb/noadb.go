@@ -115,6 +115,14 @@ func (r *ATL) Launch(apk string) error {
 	hook := filepath.Join(hookDir, "hook.sock")
 	args := cfg.substituteArgs(apk, hook)
 	cmd := exec.Command(cfg.bin, args...)
+	// The hook's screenshot op execs ImageMagick's `import` from the
+	// launcher's inherited PATH; sandboxes and minimal hosts often lack it
+	// there while the CLI can still see it (e.g. a sysroot prepended to the
+	// CLI's PATH). Pin the absolute path the CLI resolved into the child's
+	// environment so the hook finds it regardless of the launcher's PATH.
+	if imp, err := exec.LookPath("import"); err == nil {
+		cmd.Env = append(os.Environ(), "AGENTDROID_IMPORT="+imp)
+	}
 	// The launcher must not inherit the CLI's stdio: a runtime holding the
 	// caller's pipes keeps every pipeline open for as long as the app runs
 	// (the session launcher hit the same trap). A dedicated 0600 log file
