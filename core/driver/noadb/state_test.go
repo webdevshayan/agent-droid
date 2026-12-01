@@ -84,6 +84,21 @@ func TestRemoveStateToleratesMissingFile(t *testing.T) {
 	}
 }
 
+func TestEnsureStateDirUnderAFileFails(t *testing.T) {
+	// A state path whose parent is a regular file must fail the directory
+	// creation loudly — the state file would otherwise be unwritable with
+	// no diagnosis.
+	base := t.TempDir()
+	file := filepath.Join(base, "blocker")
+	if err := os.WriteFile(file, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvState, filepath.Join(file, "nested", "noadb-state.json"))
+	if err := ensureStateDir(statePath()); err == nil {
+		t.Fatal("ensureStateDir must fail when the parent is a file")
+	}
+}
+
 func TestPIDAliveRejectsDeadAndNegative(t *testing.T) {
 	if pidAlive(0) || pidAlive(-1) {
 		t.Fatal("non-positive PIDs must read as dead")
