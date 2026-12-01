@@ -16,6 +16,12 @@ import sys
 HUNKS = [
     (
         "src/main-executable/main.c",
+        "#include <cairo-svg.h>\n#include <gdk/wayland/gdkwayland.h>\n#include <gtk/gtk.h>",
+        "#include <cairo-svg.h>\n#include <gdk/wayland/gdkwayland.h>\n#include <gtk/gtk.h>\n\n#include \"driver_hook.h\"",
+        "main.c: include the driver hook relay header",
+    ),
+    (
+        "src/main-executable/main.c",
         "\tchar **extra_string_keys;\n\tchar *sdk_int;\n};",
         "\tchar **extra_string_keys;\n\tchar *sdk_int;\n\tchar *driver_hook_addr;\n};",
         "launcher option struct: driver hook address field",
@@ -65,6 +71,9 @@ NEW_FILES = [
     ("driver_hook.h", "src/main-executable/driver_hook.h"),
 ]
 
+DX_ANCHOR = "['dx', '--dex', '--incremental'"
+DX_LINE = "['dx', '--dex', '--min-sdk-version', '26', '--incremental'"
+
 MESON_ANCHOR = "'src/main-executable/libc_bio_path_overrides.c',"
 MESON_LINE = "'src/main-executable/driver_hook.c',"
 
@@ -96,6 +105,12 @@ def main() -> int:
     else:
         print("FAIL: meson.build anchor missing — upstream layout changed", file=sys.stderr)
         return 1
+    # dx needs an explicit min-sdk or lambdas in the hook code fail to dex
+    if "--min-sdk-version" not in text:
+        mb.write_text(mb.read_text().replace(DX_ANCHOR, DX_LINE))
+        print("  ~ meson.build: dx --min-sdk-version 26 (lambdas need it)")
+    else:
+        print("  = meson.build (dx min-sdk already set)")
 
     ok = True
     for rel, anchor, replacement, desc in HUNKS:
