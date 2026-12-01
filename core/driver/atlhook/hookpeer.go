@@ -103,6 +103,18 @@ func Main(argv []string) int {
 	}
 }
 
+// IsHookAddr reports whether s looks like a driver-hook address in any
+// shape the contract allows: the "@name" abstract Unix socket form, the
+// --agentdroid-driver=<address> flag form, or a bare filesystem socket
+// path — what the driver's {hook} template expands to since the hook
+// moved to per-launch socket dirs. Relative paths are not hook
+// addresses; the driver always passes absolute ones.
+func IsHookAddr(s string) bool {
+	return strings.HasPrefix(s, "@") ||
+		strings.HasPrefix(s, "--agentdroid-driver=") ||
+		(filepath.IsAbs(s) && !strings.EqualFold(filepath.Ext(s), ".apk"))
+}
+
 // parseArgs accepts the hook address (with or without the
 // --agentdroid-driver= flag prefix) and the APK path.
 func parseArgs(argv []string) (addr, apk string, err error) {
@@ -114,8 +126,8 @@ func parseArgs(argv []string) (addr, apk string, err error) {
 		}
 		rest = append(rest, a)
 	}
-	if addr == "" && len(rest) > 0 && (strings.HasPrefix(rest[0], "@") ||
-		(len(rest) == 2 && !strings.EqualFold(filepath.Ext(rest[0]), ".apk"))) {
+	if addr == "" && len(rest) > 0 &&
+		(strings.HasPrefix(rest[0], "@") || (len(rest) == 2 && IsHookAddr(rest[0]))) {
 		// The contract allows both forms: "@name" is an abstract Unix
 		// socket, anything else a filesystem socket path. The driver's
 		// {hook} template expansion passes a bare filesystem path.
