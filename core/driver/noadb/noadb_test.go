@@ -48,6 +48,15 @@ func peerEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve test binary: %v", err)
 	}
+	// A stub `import` on the PATH: Launch pins the hook's screenshot
+	// binary into the launcher environment whenever the CLI can resolve
+	// one, and the resolution must work on hosts (CI runners) where no
+	// real ImageMagick exists.
+	stub := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stub, "import"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatalf("write import stub: %v", err)
+	}
+	t.Setenv("PATH", stub+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(peerEnvFlag, "1")
 	t.Setenv(noadb.EnvBin, exe)
 	t.Setenv(noadb.EnvArgs, "{hook} {apk}")
@@ -71,6 +80,7 @@ type stateFile struct {
 	Version int    `json:"version"`
 	PID     int    `json:"pid"`
 	Hook    string `json:"hook"`
+	HookDir string `json:"hook_dir,omitempty"`
 	APK     string `json:"apk"`
 	LogPath string `json:"log"`
 }
@@ -389,6 +399,69 @@ func TestLaunchOverStaleStateSucceeds(t *testing.T) {
 	}
 	if err := r.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
+	}
+}
+
+func TestCloseRemovesTheHookDir(t *testing.T) {
+	// Close must clean up the per-launch socket directory, not just the
+	// state file: the dir is driver-created (0700) and would otherwise
+	// leak one directory per launch. The graceful close walks the real
+	// filesystem hook socket on the way down.
+	peerEnv(t)
+	hookDir := filepath.Join(t.TempDir(), "agentdroid-noadb-test")
+	if err := os.MkdirAll(hookDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(hookDir, "hook.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	hookDone := make(chan struct{})
+	go func() {
+		defer close(hookDone)
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _, _ = bufio.NewReader(conn).ReadLine()
+			_, _ = conn.Write([]byte("{\"ok\":true}\n"))
+			conn.Close()
+		}
+	}()
+	t.Cleanup(func() { ln.Close() })
+
+	// A launcher stand-in in its own process group whose argv carries the
+	// APK path: the recorded PID passes the identity check, so Close takes
+	// the verified-kill branch against the sleeper only — never this test
+	// process or its group.
+	apk := demoAPK(t)
+	sleeper := exec.Command("sh", "-c", "exec sleep 30", apk)
+	sleeper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := sleeper.Start(); err != nil {
+		t.Fatalf("start sleeper: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-sleeper.Process.Pid, syscall.SIGKILL)
+		_ = sleeper.Wait()
+	})
+
+	writeStateFile(t, stateFile{Version: 1, PID: sleeper.Process.Pid,
+		Hook: sock, HookDir: hookDir, APK: apk})
+	r := noadb.Open()
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := os.Stat(hookDir); !os.IsNotExist(err) {
+		t.Fatalf("Close must remove the hook dir %s (stat err: %v)", hookDir, err)
+	}
+	if !stateFileMissing(t) {
+		t.Fatal("Close must remove the state file")
+	}
+	select {
+	case <-hookDone:
+	default:
 	}
 }
 

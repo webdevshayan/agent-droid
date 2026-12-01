@@ -165,6 +165,30 @@ func TestInstallRejectsNonZipAPK(t *testing.T) {
 		t.Fatalf("non-ZIP .apk must be rejected locally, got %v", err)
 	}
 	f.assertNoCalls(t)
+
+	// A truncated file cannot even yield the 4-byte signature.
+	short := filepath.Join(dir, "short.apk")
+	if err := os.WriteFile(short, []byte("PK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = c.Install(short)
+	if err == nil || !strings.Contains(err.Error(), "cannot read") {
+		t.Fatalf("truncated .apk must be rejected with a read error, got %v", err)
+	}
+	f.assertNoCalls(t)
+
+	// An empty ZIP archive (PK\x05\x06) carries the ZIP signature, so it
+	// passes the local check and reaches adb like any other APK.
+	empty := filepath.Join(dir, "emptyzip.apk")
+	if err := os.WriteFile(empty, []byte("PK\x05\x06tail"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Install(empty); err != nil {
+		t.Fatalf("empty-zip signature must reach adb, got %v", err)
+	}
+	if len(f.calls) == 0 || !reflect.DeepEqual(f.calls[0], []string{"install", "-r", empty}) {
+		t.Fatalf("adb call = %v, want install -r %s", f.calls, empty)
+	}
 }
 
 func TestSnapshotFallbackChain(t *testing.T) {

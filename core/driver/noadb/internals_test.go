@@ -253,6 +253,21 @@ func TestStopChildReturnsImmediatelyForACompliantChild(t *testing.T) {
 	}
 }
 
+func TestStopChildWithAConsumedExitResult(t *testing.T) {
+	// An earlier awaitHook may have consumed the reaper result before
+	// stopChild runs (the child died while the hook was still being
+	// awaited). The bounded reap must then recognize the dead PID, drain
+	// the channel defensively and return — never hang, never double-reap.
+	cmd, exited, reap := spawnSleeper(t, "trap '' TERM; sleep 30; :")
+	defer reap()
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	<-exited // consumed elsewhere, exactly like the awaitHook race
+	stopChild(cmd, exited)
+	if pidAlive(cmd.Process.Pid) {
+		t.Fatal("a dead child must be recognized as reaped")
+	}
+}
+
 func TestAwaitHookReportsAnExitedLauncher(t *testing.T) {
 	cmd := exec.Command("true")
 	if err := cmd.Start(); err != nil {
