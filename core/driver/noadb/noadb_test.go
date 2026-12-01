@@ -178,7 +178,7 @@ func TestLifecycleLaunchDumpTapTypeScreenshotClose(t *testing.T) {
 	// next agentdroid process can re-attach, plus where the runtime's own
 	// logs went.
 	st := readStateFile(t)
-	if st.PID <= 0 || !strings.HasPrefix(st.Hook, noadb.HookAddrPrefix) {
+	if st.PID <= 0 || !strings.HasSuffix(st.Hook, "hook.sock") || !strings.Contains(st.Hook, "agentdroid-noadb-") {
 		t.Fatalf("state after launch = %+v", st)
 	}
 	if st.LogPath == "" {

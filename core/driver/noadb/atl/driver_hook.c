@@ -129,6 +129,7 @@ static void *accept_loop(void *arg)
  * detached thread so the GTK main loop is never blocked. */
 void driver_hook_start(const char *spec)
 {
+	fprintf(stderr, "driver hook: start called with spec=%s\n", spec ? spec : "(null)");
 	if (!spec || !spec[0])
 		return;
 

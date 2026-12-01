@@ -17,7 +17,8 @@ import (
 type noadbState struct {
 	Version int    `json:"version"` // 1
 	PID     int    `json:"pid"`     // the spawned launcher process
-	Hook    string `json:"hook"`    // abstract socket address of the driver hook
+	Hook    string `json:"hook"`    // filesystem path of the driver hook socket
+	HookDir string `json:"hook_dir,omitempty"` // the per-launch socket dir, removed at close
 	APK     string `json:"apk"`
 	LogPath string `json:"log,omitempty"` // where the launcher's own logs go
 }

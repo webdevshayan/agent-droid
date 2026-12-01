@@ -102,7 +102,17 @@ func (r *ATL) Launch(apk string) error {
 		return fmt.Errorf("launch: a no-adb app is already running (pid %d); run `agentdroid --runtime no-adb close` first", s.PID)
 	}
 
-	hook := HookAddrPrefix + newHookID()
+	// A filesystem socket, not the abstract namespace: the abstract bind
+	// worked in isolation but cross-process connects to the launcher's
+	// listener were refused in restricted sandboxes (the listener showed up
+	// in /proc/net/unix and connects still got ECONNREFUSED). The relay
+	// supports both; the path form is portable. Deterministic per-launch
+	// directory so a later `close` from another process can clean up.
+	hookDir := filepath.Join(os.TempDir(), "agentdroid-noadb-"+newHookID())
+	if err := os.MkdirAll(hookDir, 0o700); err != nil {
+		return fmt.Errorf("launch: create hook socket dir: %w", err)
+	}
+	hook := filepath.Join(hookDir, "hook.sock")
 	args := cfg.substituteArgs(apk, hook)
 	cmd := exec.Command(cfg.bin, args...)
 	// The launcher must not inherit the CLI's stdio: a runtime holding the
@@ -126,12 +136,14 @@ func (r *ATL) Launch(apk string) error {
 
 	if err := awaitHook(hook, cmd, exited); err != nil {
 		stopChild(cmd, exited)
+		os.RemoveAll(hookDir)
 		return fmt.Errorf("launch: %w (runtime log: %s)", err, logPath)
 	}
 
-	st := noadbState{Version: stateVersion, PID: cmd.Process.Pid, Hook: hook, APK: apk, LogPath: logPath}
+	st := noadbState{Version: stateVersion, PID: cmd.Process.Pid, Hook: hook, APK: apk, LogPath: logPath, HookDir: hookDir}
 	if err := saveState(st); err != nil {
 		stopChild(cmd, exited)
+		os.RemoveAll(hookDir)
 		return fmt.Errorf("launch: %w", err)
 	}
 	r.state, r.live, r.cmd, r.exited = st, true, cmd, exited
@@ -174,7 +186,31 @@ func stopChild(cmd *exec.Cmd, exited <-chan error) {
 	case <-time.After(closeGrace):
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	<-exited
+	// The exited channel carries exactly one send, which an earlier
+	// awaitHook may already have consumed (the child exited before the
+	// hook opened). Poll liveness with a bound instead of blocking on the
+	// channel forever.
+	deadline := time.Now().Add(closeGrace)
+	for time.Now().Before(deadline) {
+		select {
+		case <-exited:
+			return
+		default:
+		}
+		if !pidAlive(cmd.Process.Pid) {
+			// reaped elsewhere or already gone
+			select {
+			case <-exited:
+			default:
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	select {
+	case <-exited:
+	default:
+	}
 }
 
 // stopAttached terminates a runtime launched by an earlier process. The
@@ -221,6 +257,11 @@ func (r *ATL) Close() error {
 	// only the (already dead) session is cleared below.
 	if err := removeState(); err != nil {
 		return err
+	}
+	// The per-launch socket directory is driver-created and user-only; a
+	// missing HookDir (older state files) simply cleans nothing.
+	if s.HookDir != "" {
+		_ = os.RemoveAll(s.HookDir)
 	}
 	r.closed = true
 	r.state = noadbState{}

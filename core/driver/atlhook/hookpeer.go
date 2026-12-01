@@ -114,7 +114,11 @@ func parseArgs(argv []string) (addr, apk string, err error) {
 		}
 		rest = append(rest, a)
 	}
-	if addr == "" && len(rest) > 0 && strings.HasPrefix(rest[0], "@") {
+	if addr == "" && len(rest) > 0 && (strings.HasPrefix(rest[0], "@") ||
+		(len(rest) == 2 && !strings.EqualFold(filepath.Ext(rest[0]), ".apk"))) {
+		// The contract allows both forms: "@name" is an abstract Unix
+		// socket, anything else a filesystem socket path. The driver's
+		// {hook} template expansion passes a bare filesystem path.
 		addr, rest = rest[0], rest[1:]
 	}
 	if addr == "" {
