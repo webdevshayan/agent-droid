@@ -41,7 +41,7 @@ type processBackend struct {
 // NewATLBackend drives the Android Translation Layer launcher. The binary is
 // resolved from --runtime-bin, then AGENTDROID_ATL_BIN, then PATH.
 func NewATLBackend(apk, runtimeBin string) Backend {
-	return newProcessBackend("atl", apk, runtimeBin, "AGENTDROID_ATL_BIN", "AGENTDROID_ATL_ARGS", "android-launcher")
+	return newProcessBackend("atl", apk, runtimeBin, "AGENTDROID_ATL_BIN", "AGENTDROID_ATL_ARGS", "android-translation-layer")
 }
 
 // NewWineDroidBackend drives the WineDroid launcher the same way, with its

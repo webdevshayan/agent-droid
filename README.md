@@ -7,14 +7,18 @@ for humans squinting at screenshots.
 
 It runs in two modes:
 
-- **`--runtime fake`** — a simulated app built into the binary. No physical
+- **`--runtime sim`** — a simulated app built into the binary. No physical
   phone, no emulator images, no ADB, no Docker, no API keys, no paid
   services. The whole agent loop runs anywhere Go runs, in seconds.
+- **`--runtime no-adb`** — runs an APK through the Android Translation
+  Layer as a plain Linux process: a real app, still no ADB, no device and
+  no emulator. Needs an ATL launcher on `PATH` (or
+  `AGENTDROID_NOADB_BIN`); with the bundled reference hook peer
+  (`core/cmd/hookpeer`) the loop runs out of the box on any Linux box.
 - **`--runtime adb`** (default) — real devices and emulators over adb.
 
-Additional free, open-source runtimes (Android Translation Layer, WineDroid)
-plug into the same contract — see
-[`core/docs/DRIVER_PROTOCOL.md`](core/docs/DRIVER_PROTOCOL.md).
+WineDroid and other free, open-source runtimes plug into the same
+contract — see [`core/docs/DRIVER_PROTOCOL.md`](core/docs/DRIVER_PROTOCOL.md).
 
 ## Layout
 
@@ -41,12 +45,12 @@ compile-time default (0.1.0).
 ## Try it in 30 seconds — no device, no adb
 
 ```
-agentdroid --runtime fake launch demo.apk   # simulated app, works with no runtime installed
-agentdroid --runtime fake snapshot
-agentdroid --runtime fake tap @e3           # tap "Sign in"
-agentdroid --runtime fake snapshot          # → "Welcome, …"
-agentdroid --runtime fake screenshot > screen.png
-agentdroid --runtime fake close
+agentdroid --runtime sim launch demo.apk   # simulated app, works with no runtime installed
+agentdroid --runtime sim snapshot
+agentdroid --runtime sim tap @e3           # tap "Sign in"
+agentdroid --runtime sim snapshot          # → "Welcome, …"
+agentdroid --runtime sim screenshot > screen.png
+agentdroid --runtime sim close
 ```
 
 Against a real device or emulator:

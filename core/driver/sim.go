@@ -1,7 +1,7 @@
-// Package driver — fake runtime: an in-process simulated app that makes
+// Package driver — sim runtime: an in-process simulated app that makes
 // the whole agent loop runnable with no device, no adb and no emulator.
 //
-// The fake app is a small three-screen state machine ("main", "welcome",
+// The sim app is a small three-screen state machine ("main", "welcome",
 // "about"). State persists across CLI invocations via a JSON file, because
 // each agentdroid command is its own process: launch writes the session,
 // every later command loads it, close removes it.
@@ -34,10 +34,10 @@ const (
 	screenAbout   = 2
 )
 
-// fakeState is what persists between invocations. Cursor is the insertion
+// simState is what persists between invocations. Cursor is the insertion
 // position inside the focused field, in runes, so DEL after MOVE_END deletes
 // the typed text exactly like a real IME would.
-type fakeState struct {
+type simState struct {
 	Running  bool   `json:"running"`
 	App      string `json:"app"`
 	Screen   int    `json:"screen"`
@@ -46,26 +46,26 @@ type fakeState struct {
 	Cursor   int    `json:"cursor"`
 }
 
-// Fake is the simulated-app driver.
-type Fake struct {
-	state fakeState
+// Sim is the simulated-app driver.
+type Sim struct {
+	state simState
 	lock  *stateLock
 }
 
-// fakeStatePath comes from AGENTDROID_FAKE_STATE (tests and CI use it) and
+// simStatePath comes from AGENTDROID_SIM_STATE (tests and CI use it) and
 // defaults to a file under the user's cache directory. The old default — a
 // fixed, world-known name in the OS temp dir — was attacker-chosen real
 // estate on multi-user machines (another user could pre-create it as a
 // symlink); the cache dir is user-scoped and 0700.
-func fakeStatePath() string {
-	if p := os.Getenv("AGENTDROID_FAKE_STATE"); p != "" {
+func simStatePath() string {
+	if p := os.Getenv("AGENTDROID_SIM_STATE"); p != "" {
 		return p
 	}
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
 		dir = os.TempDir() // headless containers without a HOME
 	}
-	return filepath.Join(dir, "agentdroid", "fake-state.json")
+	return filepath.Join(dir, "agentdroid", "sim-state.json")
 }
 
 // ensureStateDir creates the state file's parent directory when missing.
@@ -80,13 +80,13 @@ func ensureStateDir(p string) error {
 	return nil
 }
 
-// stateLock guards read-modify-write on the fake state file across
+// stateLock guards read-modify-write on the sim state file across
 // processes: concurrent agentdroid invocations used to last-write-win, so
 // typed text could silently vanish when an agent parallelized commands.
 // A sidecar .lock file — a stable inode, unlike the state file that Close
-// removes — is flock-ed exclusively for the Fake's lifetime; the kernel
+// removes — is flock-ed exclusively for the Sim's lifetime; the kernel
 // releases it when the process exits. Locks are reference-counted per
-// process so several Fakes on one path (tests) do not deadlock.
+// process so several Sims on one path (tests) do not deadlock.
 type stateLock struct {
 	path string
 	f    *os.File
@@ -99,7 +99,7 @@ var stateLocks = struct {
 }{m: map[string]*stateLock{}}
 
 // acquireStateLock flocks path+".lock" exclusively. Locking is best-effort:
-// on failure the fake proceeds unlocked rather than breaking the command —
+// on failure the sim proceeds unlocked rather than breaking the command —
 // the honest error would otherwise block single-user machines for nothing.
 func acquireStateLock(statePath string) *stateLock {
 	p := statePath + ".lock"
@@ -140,11 +140,11 @@ func (l *stateLock) release() {
 	delete(stateLocks.m, l.path)
 }
 
-// OpenFake loads the persisted fake session (or starts blank) and takes the
+// OpenSim loads the persisted sim session (or starts blank) and takes the
 // state lock for this process's lifetime.
-func OpenFake() *Fake {
-	p := fakeStatePath()
-	var f Fake
+func OpenSim() *Sim {
+	p := simStatePath()
+	var f Sim
 	f.lock = acquireStateLock(p)
 	if data, err := os.ReadFile(p); err == nil {
 		_ = json.Unmarshal(data, &f.state)
@@ -155,25 +155,25 @@ func OpenFake() *Fake {
 // save persists the session. A write failure is surfaced, never swallowed:
 // the command that triggered it must fail (exit 1) so an agent learns the
 // state did not persist, instead of every later command failing with
-// "no fake app running".
-func (f *Fake) save() error {
+// "no sim app running".
+func (f *Sim) save() error {
 	data, err := json.Marshal(f.state)
 	if err != nil {
-		return fmt.Errorf("fake state encode: %w", err)
+		return fmt.Errorf("sim state encode: %w", err)
 	}
-	p := fakeStatePath()
+	p := simStatePath()
 	if err := ensureStateDir(p); err != nil {
-		return fmt.Errorf("fake state write failed (%s): %w", p, err)
+		return fmt.Errorf("sim state write failed (%s): %w", p, err)
 	}
 	if err := os.WriteFile(p, data, 0o600); err != nil {
-		return fmt.Errorf("fake state write failed (%s): %w", p, err)
+		return fmt.Errorf("sim state write failed (%s): %w", p, err)
 	}
 	return nil
 }
 
 // Launch starts the simulated app. The path must exist and end in .apk —
 // the same accessibility rule the session runtimes enforce (AGD-07).
-func (f *Fake) Launch(apk string) error {
+func (f *Sim) Launch(apk string) error {
 	if !strings.EqualFold(filepath.Ext(apk), ".apk") {
 		return fmt.Errorf("launch: %q does not look like an APK (.apk)", apk)
 	}
@@ -181,7 +181,7 @@ func (f *Fake) Launch(apk string) error {
 		return fmt.Errorf("launch: apk not accessible: %w", err)
 	}
 	prev := f.state
-	f.state = fakeState{Running: true, App: apk, Screen: screenMain, Focused: ""}
+	f.state = simState{Running: true, App: apk, Screen: screenMain, Focused: ""}
 	if err := f.save(); err != nil {
 		f.state = prev // nothing persisted, nothing changed
 		return fmt.Errorf("launch: %w", err)
@@ -191,7 +191,7 @@ func (f *Fake) Launch(apk string) error {
 
 // Close terminates the simulated app, clears the session file and releases
 // the state lock.
-func (f *Fake) Close() error {
+func (f *Sim) Close() error {
 	if err := f.running(); err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func (f *Fake) Close() error {
 		f.state.Running = true
 		return fmt.Errorf("close: %w", err)
 	}
-	if err := os.Remove(fakeStatePath()); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(simStatePath()); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("close: %w", err)
 	}
 	f.lock.release()
@@ -208,20 +208,20 @@ func (f *Fake) Close() error {
 	return nil
 }
 
-// Devices is meaningless under the fake runtime.
-func (f *Fake) Devices() (string, error) {
+// Devices is meaningless under the sim runtime.
+func (f *Sim) Devices() (string, error) {
 	return "", errors.New("devices applies to the adb runtime only")
 }
 
 // running reports a clean error when there is no session — never a panic.
-func (f *Fake) running() error {
+func (f *Sim) running() error {
 	if !f.state.Running {
-		return errors.New("no fake app running; run `agentdroid --runtime fake launch demo.apk` first")
+		return errors.New("no sim app running; run `agentdroid --runtime sim launch demo.apk` first")
 	}
 	return nil
 }
 
-// element is one fake UI node with fixed bounds for hit-testing.
+// element is one sim UI node with fixed bounds for hit-testing.
 type element struct {
 	class     string
 	text      string
@@ -230,7 +230,7 @@ type element struct {
 	focusable bool
 }
 
-func (f *Fake) elements() []element {
+func (f *Sim) elements() []element {
 	switch f.state.Screen {
 	case screenWelcome:
 		return []element{
@@ -255,7 +255,7 @@ func (f *Fake) elements() []element {
 // Dump renders the current screen as uiautomator-style XML — the same
 // format the snapshot parser consumes, so the agent loop is identical for
 // both drivers.
-func (f *Fake) Dump() ([]byte, error) {
+func (f *Sim) Dump() ([]byte, error) {
 	if err := f.running(); err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func xmlEscape(s string) string {
 }
 
 // Tap hit-tests the point and applies the screen's action.
-func (f *Fake) Tap(x, y int) error {
+func (f *Sim) Tap(x, y int) error {
 	if err := checkCoord(x); err != nil {
 		return err
 	}
@@ -346,7 +346,7 @@ func (f *Fake) Tap(x, y int) error {
 }
 
 // Type appends text to the focused field.
-func (f *Fake) Type(text string) error {
+func (f *Sim) Type(text string) error {
 	if len(text) == 0 {
 		return errors.New("type: text is empty")
 	}
@@ -372,10 +372,10 @@ func (f *Fake) Type(text string) error {
 	return nil
 }
 
-// Swipe is a no-op on the fake screens (they do not scroll). The CLI prints
-// an explicit note when the fake ignores a swipe, so the agent sees the
+// Swipe is a no-op on the sim screens (they do not scroll). The CLI prints
+// an explicit note when the sim ignores a swipe, so the agent sees the
 // honest result instead of inferring one from a bare success line.
-func (f *Fake) Swipe(x1, y1, x2, y2, durationMs int) error {
+func (f *Sim) Swipe(x1, y1, x2, y2, durationMs int) error {
 	for _, n := range []int{x1, y1, x2, y2} {
 		if err := checkCoord(n); err != nil {
 			return err
@@ -391,7 +391,7 @@ func (f *Fake) Swipe(x1, y1, x2, y2, durationMs int) error {
 // deletes the rune before the cursor, MOVE_END parks the cursor after the
 // last rune — together they are what `clear` uses to empty a field. Unknown
 // keycodes are accepted no-ops, exactly like a real device.
-func (f *Fake) Key(code int) error {
+func (f *Sim) Key(code int) error {
 	if err := f.running(); err != nil {
 		return err
 	}
@@ -424,7 +424,7 @@ func (f *Fake) Key(code int) error {
 }
 
 // Screenshot renders a small deterministic PNG (color-coded per screen).
-func (f *Fake) Screenshot() ([]byte, error) {
+func (f *Sim) Screenshot() ([]byte, error) {
 	if err := f.running(); err != nil {
 		return nil, err
 	}

@@ -11,3 +11,9 @@ dist/
 coverage.out
 coverage.html
 *.prof
+
+# No-adb runtime artifacts: the state file normally lives in the user's
+# cache dir; these catch env-overridden state files and screenshot
+# leftovers from demo runs
+*.state.json
+screen.png
