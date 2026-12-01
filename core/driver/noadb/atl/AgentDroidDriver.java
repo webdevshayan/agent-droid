@@ -59,6 +59,7 @@ public final class AgentDroidDriver {
 
 	/* called from WindowManagerImpl.addView — every window root lands here */
 	public static void onRootAdded(View view) {
+		Slog.v(TAG, "onRootAdded " + view);
 		if (view != null)
 			roots.add(view);
 	}
@@ -219,6 +220,26 @@ public final class AgentDroidDriver {
 		return roots.get(roots.size() - 1);
 	}
 
+	/* the root view to drive: a tracked window root, or the decor view of
+	 * the tracked activity. The fallback matters because ATL attaches an
+	 * activity's decor to the display through its native window path, which
+	 * never calls WindowManagerImpl.addView — the roots list can be empty
+	 * while a perfectly drivable window is on screen. */
+	private static View activeRoot() {
+		View root = topRoot();
+		if (root != null)
+			return root;
+		Activity a = topActivity();
+		if (a == null)
+			return null;
+		try {
+			return a.getWindow().getDecorView();
+		} catch (Throwable e) {
+			Slog.v(TAG, "decor root unavailable: " + e);
+			return null;
+		}
+	}
+
 	private static Activity topActivity() {
 		if (activities.isEmpty())
 			return null;
@@ -226,7 +247,7 @@ public final class AgentDroidDriver {
 	}
 
 	private static void treeJson(StringWriter out) {
-		View root = topRoot();
+		View root = activeRoot();
 		if (root == null) {
 			out.write("{\"ok\":false,\"error\":\"no window is open\"}");
 			return;
@@ -286,7 +307,7 @@ public final class AgentDroidDriver {
 	}
 
 	private static void doTap(int x, int y, StringWriter out) {
-		View root = topRoot();
+		View root = activeRoot();
 		if (root == null) {
 			out.write("{\"ok\":false,\"error\":\"tap: no window is open\"}");
 			return;
@@ -318,7 +339,7 @@ public final class AgentDroidDriver {
 	}
 
 	private static void doSwipe(int x1, int y1, int x2, int y2, int ms, StringWriter out) {
-		View root = topRoot();
+		View root = activeRoot();
 		if (root == null) {
 			out.write("{\"ok\":false,\"error\":\"swipe: no window is open\"}");
 			return;
@@ -375,7 +396,7 @@ public final class AgentDroidDriver {
 			out.write("{\"ok\":true}");
 			return;
 		}
-		View root = topRoot();
+		View root = activeRoot();
 		if (root == null) {
 			out.write("{\"ok\":false,\"error\":\"key: no window is open\"}");
 			return;
@@ -387,7 +408,14 @@ public final class AgentDroidDriver {
 
 	private static void doScreenshot(StringWriter out) {
 		try {
-			Process p = Runtime.getRuntime().exec(new String[] {"import", "-window", "root", "png:-"});
+			// ImageMagick's `import` is resolved on the launcher's PATH by
+			// default; the driver pins the absolute path it resolved at
+			// launch into AGENTDROID_IMPORT, so minimal hosts and sandboxes
+			// (where only the CLI's PATH can see the binary) still work.
+			String bin = System.getenv("AGENTDROID_IMPORT");
+			if (bin == null || bin.isEmpty())
+				bin = "import";
+			Process p = Runtime.getRuntime().exec(new String[] {bin, "-window", "root", "png:-"});
 			java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
 			java.io.InputStream is = p.getInputStream();
 			byte[] buf = new byte[8192];
