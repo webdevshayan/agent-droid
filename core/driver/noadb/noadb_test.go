@@ -83,6 +83,7 @@ type stateFile struct {
 	HookDir string `json:"hook_dir,omitempty"`
 	APK     string `json:"apk"`
 	LogPath string `json:"log"`
+	Token   string `json:"token,omitempty"`
 }
 
 func readStateFile(t *testing.T) stateFile {
@@ -581,5 +582,131 @@ func TestInputValidationBeforeAnySessionWork(t *testing.T) {
 	}
 	if err := r.Key(noadb.MaxKey + 1); err == nil {
 		t.Fatal("Key over the keycode cap must fail")
+	}
+}
+
+// ---------- hook authentication (review findings: R2 major 1, R1 minor 4) ----------
+// The hook is the automation surface of a running app. The reviewed trust
+// boundary — only whoever launched the runtime (or read the 0600 state
+// file) may drive it — needs a per-launch token: the driver mints one at
+// launch, hands it to the launcher through its environment (owner-readable
+// only), and every hook connection must present it in a first-line hello
+// handshake before any op is served.
+
+func isHexToken(s string) bool {
+	if len(s) < 32 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestLaunchMintsAndPersistsHookToken(t *testing.T) {
+	peerEnv(t)
+	r := noadb.Open()
+	if err := r.Launch(demoAPK(t)); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	st := readStateFile(t)
+	if st.Token == "" {
+		t.Fatal("launch must mint and persist a hook token in the state file")
+	}
+	if !isHexToken(st.Token) {
+		t.Fatalf("hook token = %q, want at least 32 lowercase hex chars (128 bits)", st.Token)
+	}
+}
+
+func TestHookRejectsRequestsBeforeHelloHandshake(t *testing.T) {
+	peerEnv(t)
+	r := noadb.Open()
+	if err := r.Launch(demoAPK(t)); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	st := readStateFile(t)
+
+	conn, err := net.DialTimeout("unix", st.Hook, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial hook: %v", err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// An op sent before the hello handshake must never be served — not with
+	// a tree, not with anything that looks like success.
+	if _, err := conn.Write([]byte(`{"op":"snapshot"}` + "\n")); err != nil {
+		t.Fatalf("write op without hello: %v", err)
+	}
+	sc := bufio.NewScanner(conn)
+	if !sc.Scan() {
+		t.Fatal("hook closed the connection without an authentication error reply")
+	}
+	var resp noadb.HookResponse
+	if err := json.Unmarshal(sc.Bytes(), &resp); err != nil {
+		t.Fatalf("decode reply %q: %v", sc.Bytes(), err)
+	}
+	if resp.OK || resp.Error == "" || !strings.Contains(resp.Error, "hello") {
+		t.Fatalf("unauthenticated op = %+v, want a failed reply naming the hello handshake", resp)
+	}
+}
+
+// ---------- launcher log hygiene (review finding: R1 minor 1) ----------
+
+func TestCloseRemovesLauncherLog(t *testing.T) {
+	peerEnv(t)
+	r := noadb.Open()
+	if err := r.Launch(demoAPK(t)); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	st := readStateFile(t)
+	if st.LogPath == "" {
+		t.Fatal("launch must persist the runtime log path")
+	}
+	if _, err := os.Stat(st.LogPath); err != nil {
+		t.Fatalf("launcher log missing while the session runs: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	// Every launch→close cycle used to leak one 0600 log file in the OS
+	// temp dir, forever.
+	if _, err := os.Stat(st.LogPath); !os.IsNotExist(err) {
+		t.Fatalf("Close must remove the launcher log %s (stat err: %v)", st.LogPath, err)
+	}
+}
+
+// ---------- absolute APK identity in state (review finding: R1 minor 3) ----------
+
+func TestLaunchPersistsAbsoluteAPKPath(t *testing.T) {
+	peerEnv(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "demo.apk"), []byte("PK\x03\x04 demo payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+
+	r := noadb.Open()
+	if err := r.Launch("demo.apk"); err != nil {
+		t.Fatalf("Launch relative: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	st := readStateFile(t)
+	if !filepath.IsAbs(st.APK) {
+		t.Fatalf("state APK = %q, want the resolved absolute path — the PID-reuse check matches whole argv elements", st.APK)
 	}
 }
