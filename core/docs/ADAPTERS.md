@@ -53,6 +53,19 @@ no container), so process management is already real. The two missing pieces
 are — and the no-adb driver hook defines their wire contract, so the
 upstream work is to speak that contract, not to invent one:
 
+0. **Hook authentication** — the hook is the automation surface of a running
+   app, so every connection must open with a first-line
+   `{"op":"hello","token":"..."}` handshake whose token the driver minted at
+   launch and handed the launcher through its **environment**
+   (`AGENTDROID_HOOK_TOKEN`, owner-readable on /proc — never argv, never a
+   shared file). A connection without a valid hello gets one
+   authentication-error reply and a closed socket; a launcher with no token
+   configured serves nobody (fail closed). The handshake itself stays silent
+   on the wire: the driver writes hello and op together and reads exactly
+   one reply per op. The Java endpoint also publishes its relay port file
+   0600. Any adapter that relays to a local endpoint (loopback TCP included)
+   must enforce the same handshake — unauthenticated loopback control of a
+   foreign user's running session is the failure mode this closes.
 1. **View tree dump** — the runtime must expose the app's view hierarchy in
    the `snapshot` response schema (classes, text, ids, bounds, flags).
    * For ATL this is done: the shipped patch (`core/driver/noadb/atl/`)
@@ -75,6 +88,7 @@ protocol, refs, rendering and tests stay untouched.
 | ------------------------- | --------------------------------------------- |
 | `AGENTDROID_ATL_BIN`      | ATL launcher binary (default: `android-translation-layer` in PATH) |
 | `AGENTDROID_ATL_ARGS`     | Argument template for the launcher; `{apk}` is substituted (default: `{apk}`) |
+| `AGENTDROID_HOOK_TOKEN`   | The per-launch hook authentication token. The driver mints it at launch and sets it in the launcher's environment; adapters that run the hook by hand (manual smoke tests) must set it themselves — the hook serves nobody without it |
 | `AGENTDROID_WINEDROID_BIN`| WineDroid launcher binary (default: `winedroid` in PATH) |
 | `AGENTDROID_WINEDROID_ARGS`| Argument template (default: `{apk}`)         |
 
