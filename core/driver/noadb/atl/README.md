@@ -10,7 +10,7 @@ a device or an emulator.
 
 | File | Role |
 | --- | --- |
-| `AgentDroidDriver.java` | the hook endpoint inside the running app: walks the live view tree for `snapshot`, injects `tap`/`swipe`/`type`/`key` through the same dispatch path real input takes, captures the framebuffer for `screenshot`, and answers `close`. Serves NDJSON on loopback TCP and writes its port to a port file. Completely inert unless `AGENTDROID_HOOK_PORTFILE` is set. |
+| `AgentDroidDriver.java` | the hook endpoint inside the running app: walks the live view tree for `snapshot`, injects `tap`/`swipe`/`type`/`key` through the same dispatch path real input takes, captures the framebuffer for `screenshot`, and answers `close`. Serves NDJSON on loopback TCP and writes its port to an **0600** port file. Completely inert unless `AGENTDROID_HOOK_PORTFILE` is set, and every connection must open with the `hello` token handshake (`AGENTDROID_HOOK_TOKEN`, the driver's per-launch secret shared only through the launcher's environment) — unauthenticated loopback clients get one error reply and a closed socket. |
 | `driver_hook.c` / `driver_hook.h` | launcher-side relay: binds the driver's abstract Unix socket (Java cannot bind abstract sockets), waits for the port file, and pipes bytes between the two — no re-interpretation, so the wire contract stays exactly `hook.go`. |
 | `apply_hook.py` | anchor-based patcher: copies the new files in and wires `main.c` (option parsing + hook startup), `WindowManagerImpl.java` (window-root registry), `Activity.java` (activity registry) and `meson.build`. Anchors are exact upstream text; version drift fails loudly instead of silently breaking the tree. |
 
@@ -53,6 +53,12 @@ therefore shows the app's real contents.
 - The patch is deliberately additive: without `--agentdroid-driver` or the
   port-file environment variable, the patched launcher behaves exactly like
   upstream.
+- The hook is authenticated: the driver mints a per-launch token, passes it
+  in `AGENTDROID_HOOK_TOKEN` (launcher environment), and requires a
+  first-line `{"op":"hello","token":...}` handshake on every hook
+  connection — on the driver side, the reference peer and the Java endpoint
+  alike. Manual smoke tests must set `AGENTDROID_HOOK_TOKEN` themselves;
+  the CLI does it automatically.
 - CI does not exercise this path (no GUI stack on runners); the hook contract
   is covered end-to-end by the reference hook peer (`core/driver/atlhook`,
   `core/cmd/hookpeer`) that implements the same NDJSON protocol.

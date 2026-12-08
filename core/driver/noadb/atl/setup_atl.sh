@@ -26,6 +26,24 @@ PREFIX="$WORK/prefix"
 JOBS="${JOBS:-2}"
 ARCH_LIB=x86_64-linux-gnu
 
+# Upstream pins. wolfSSL is pinned by tag; the other three upstreams are
+# pinned to the recorded commit SHAs below (verified 2026-12-09) so fresh
+# builds are reproducible and a broken or compromised upstream HEAD cannot
+# silently poison them. Override the env vars to move a pin consciously.
+WOLFSSL_REF="${WOLFSSL_REF:-v5.8.2-stable}"
+BIONIC_SHA="${BIONIC_TRANSLATION_SHA:-764bd6c823fb1270dd1f19f4d23570fc7e4c7e43}"
+ART_SHA="${ART_STANDALONE_SHA:-381138f574985b593eaaa64ad5660cfc4040d4b4}"
+ATL_SHA="${ATL_SHA:-b87f0455fda749b8138eba52dee45e0105861656}"
+
+# clone_pin clones (full clone — a pinned SHA is not fetchable shallow on
+# every host) and checks out the recorded commit; idempotent across runs.
+clone_pin() { # url dir sha
+  if [ ! -d "$2" ]; then
+    git clone "$1" "$2"
+    git -C "$2" checkout -q "$3"
+  fi
+}
+
 mkdir -p "$WORK" && cd "$WORK"
 
 # --- 1. userspace sysroot: the full Debian dependency closure -------------
@@ -70,7 +88,7 @@ export PYTHONPATH="$SYS/usr/lib/python3/dist-packages"
 # --- 2. wolfSSL (JNI-enabled) ----------------------------------------------
 if [ ! -f "$SYS/usr/lib/libwolfssl.so" ]; then
   echo "== [2/6] building wolfSSL (JNI)"
-  [ -d wolfssl ] || git clone --depth 1 -b v5.8.2-stable \
+  [ -d wolfssl ] || git clone --depth 1 -b "$WOLFSSL_REF" \
     https://github.com/wolfSSL/wolfssl.git wolfssl
   ( cd wolfssl && autoreconf -i &&
     ./configure --prefix="$SYS/usr" \
@@ -84,19 +102,19 @@ fi
 
 # --- 3. bionic_translation --------------------------------------------------
 if [ ! -f "$SYS/usr/lib/$ARCH_LIB/libdl_bio.so" ]; then
-  echo "== [3/6] building bionic_translation"
-  [ -d bionic_translation ] || git clone --depth 1 \
-    https://gitlab.com/android_translation_layer/bionic_translation.git
+  echo "== [3/6] building bionic_translation @ $BIONIC_SHA"
+  clone_pin https://gitlab.com/android_translation_layer/bionic_translation.git \
+    bionic_translation "$BIONIC_SHA"
   ( cd bionic_translation && meson setup build --prefix="$SYS/usr" &&
     ninja -C build -j"$JOBS" && meson install -C build )
 fi
 
 # --- 4. art_standalone ------------------------------------------------------
 if [ ! -f "$SYS/usr/bin/dalvikvm64" ]; then
-  echo "== [4/6] building art_standalone (the long step)"
-  [ -d art_standalone ] || git clone --depth 1 \
-    https://gitlab.com/android_translation_layer/art_standalone.git
-  [ -d wolfssl ] || git clone --depth 1 -b v5.8.2-stable \
+  echo "== [4/6] building art_standalone @ $ART_SHA (the long step)"
+  clone_pin https://gitlab.com/android_translation_layer/art_standalone.git \
+    art_standalone "$ART_SHA"
+  [ -d wolfssl ] || git clone --depth 1 -b "$WOLFSSL_REF" \
     https://github.com/wolfSSL/wolfssl.git wolfssl
   # wolfssljni expects the wolfssl sources at external/wolfssl
   ln -sfn "$WORK/wolfssl" art_standalone/external/wolfssl
@@ -112,18 +130,24 @@ fi
 
 # --- 5. ATL sources + the driver-hook patch ---------------------------------
 echo "== [5/6] applying the driver-hook patch"
-[ -d "$ATL_SRC" ] || git clone --depth 1 \
-  https://gitlab.com/android_translation_layer/android_translation_layer.git "$ATL_SRC"
+clone_pin https://gitlab.com/android_translation_layer/android_translation_layer.git \
+  "$ATL_SRC" "$ATL_SHA"
 python3 "$PATCH_DIR/apply_hook.py" "$ATL_SRC"
 
 # --- 6. build ---------------------------------------------------------------
 echo "== [6/6] building ATL"
-meson setup build --prefix="$PREFIX" -Dasm_jar_path="$SYS/usr/share/java/asm.jar" -Dasm_tree_jar_path="$SYS/usr/share/java/asm-tree.jar" -Dgetopt_jar_path="$SYS/usr/share/java/gnu-getopt.jar" 2>/dev/null || true
+# Idempotent across re-runs (setup only into a fresh build dir) and loud
+# about configure failures — a swallowed meson error used to surface as a
+# confusing ninja failure one step later.
+[ -d build ] || meson setup build --prefix="$PREFIX" -Dasm_jar_path="$SYS/usr/share/java/asm.jar" -Dasm_tree_jar_path="$SYS/usr/share/java/asm-tree.jar" -Dgetopt_jar_path="$SYS/usr/share/java/gnu-getopt.jar"
 ninja -C build -j"$JOBS"
 meson install -C build
 
 echo
 echo "ATL launcher with the driver hook: $PREFIX/bin/android-translation-layer"
 echo "Smoke test (needs an X display, e.g. xvfb-run -a):"
+echo "  AGENTDROID_HOOK_TOKEN=\$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \\n') \\"
 echo "  RUN_FROM_BUILDDIR= LD_LIBRARY_PATH=$PREFIX/lib:$SYS/usr/lib/$ARCH_LIB \\"
 echo "  $PREFIX/bin/android-translation-layer demo.apk --agentdroid-driver=@agentdroid-test"
+echo "(the hook serves only clients that present AGENTDROID_HOOK_TOKEN in a"
+echo " hello handshake — see core/docs/ADAPTERS.md)"
