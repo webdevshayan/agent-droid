@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"image/png"
 	"net"
@@ -369,5 +370,144 @@ func TestTreeBoundsAreHonestFrameCoordinates(t *testing.T) {
 	}
 	if err := uitree.Validate(tree); err != nil {
 		t.Fatalf("tree invalid: %v", err)
+	}
+}
+
+// ---------- hook authentication (review findings: R2 major 1, R1 minor 4) ----------
+// The peer is the reference implementation of the trust boundary: only a
+// client that presents the launch token in a first-line hello handshake
+// may drive the app. The token reaches the peer through its environment
+// (owner-readable on /proc), never through the portfile or any argv.
+
+const testHookToken = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+
+// startHookPeerMain runs Main in-process against a filesystem socket and
+// returns the socket path. Cleanup performs an authenticated close so the
+// accept loop exits and Main returns.
+func startHookPeerMain(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	apk := filepath.Join(dir, "demo.apk")
+	if err := os.WriteFile(apk, []byte("PK\x03\x04 demo payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "hook.sock")
+	t.Setenv("AGENTDROID_HOOK_TOKEN", testHookToken)
+
+	done := make(chan int, 1)
+	go func() { done <- Main([]string{"--agentdroid-driver=" + sock, apk}) }()
+	t.Cleanup(func() {
+		// The hello line is an unknown-op error on pre-handshake builds and
+		// the authenticated first line on post-handshake builds; close works
+		// in both, so this cleanup is change-proof.
+		if conn, err := net.DialTimeout("unix", sock, 2*time.Second); err == nil {
+			fmt.Fprintf(conn, "{\"op\":\"hello\",\"token\":\"%s\"}\n{\"op\":\"close\"}\n", testHookToken)
+			buf := make([]byte, 512)
+			_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			for {
+				if _, err := conn.Read(buf); err != nil {
+					break
+				}
+			}
+			_ = conn.Close()
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if c, err := net.DialTimeout("unix", sock, 200*time.Millisecond); err == nil {
+			c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("peer hook socket never became reachable")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return sock
+}
+
+func helloLine(token string) string {
+	return fmt.Sprintf("{\"op\":\"hello\",\"token\":\"%s\"}\n", token)
+}
+
+func TestMainRejectsRequestsBeforeHelloHandshake(t *testing.T) {
+	sock := startHookPeerMain(t)
+
+	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write([]byte("{\"op\":\"snapshot\"}\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	raw, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var resp noadb.HookResponse
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	if resp.OK || resp.Error == "" || !strings.Contains(resp.Error, "hello") {
+		t.Fatalf("unauthenticated op = %+v, want a failed reply naming the hello handshake", resp)
+	}
+}
+
+func TestMainRejectsAWrongHelloToken(t *testing.T) {
+	sock := startHookPeerMain(t)
+
+	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write([]byte(helloLine("deadbeef") + "{\"op\":\"snapshot\"}\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	raw, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var resp noadb.HookResponse
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	if resp.OK || resp.Error == "" || !strings.Contains(resp.Error, "hello") {
+		t.Fatalf("wrong-token op = %+v, want a failed reply naming the hello handshake", resp)
+	}
+}
+
+func TestMainServesOpsAfterAnAuthenticatedHello(t *testing.T) {
+	sock := startHookPeerMain(t)
+
+	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	// The driver writes the hello and the op together and reads exactly one
+	// reply — the handshake itself stays silent on the wire.
+	if _, err := conn.Write([]byte(helloLine(testHookToken) + "{\"op\":\"snapshot\"}\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	raw, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var resp noadb.HookResponse
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
+	}
+	if !resp.OK || resp.Tree == nil {
+		t.Fatalf("authenticated snapshot = %+v, want the view tree", resp)
 	}
 }

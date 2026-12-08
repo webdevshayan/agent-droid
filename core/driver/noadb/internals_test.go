@@ -7,6 +7,7 @@ package noadb
 
 import (
 	"bufio"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -443,4 +444,98 @@ func TestCallHookReportsADialFailure(t *testing.T) {
 func TestStopAttachedIgnoresNonPositivePIDs(t *testing.T) {
 	stopAttached(0)
 	stopAttached(-7)
+}
+
+// ---------- hook id strength (review findings: R1 nit 1, R2 consider 2) ----------
+
+func TestNewHookIDIsSixteenRandomBytes(t *testing.T) {
+	id := newHookID()
+	if len(id) != 32 {
+		t.Fatalf("hook id = %q (%d chars), want 32 hex chars — 16 random bytes; the address is the first line of the trust boundary", id, len(id))
+	}
+	for _, c := range id {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			t.Fatalf("hook id %q is not lowercase hex", id)
+		}
+	}
+}
+
+// ---------- state path fallback (review finding: R1 minor 2) ----------
+
+func TestStatePathTempFallbackIsPerUID(t *testing.T) {
+	t.Setenv(EnvState, "")
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+
+	p := statePath()
+	if !strings.HasPrefix(p, os.TempDir()) {
+		t.Fatalf("statePath without a cache dir = %q, want under %s", p, os.TempDir())
+	}
+	want := fmt.Sprintf("agentdroid-%d", os.Getuid())
+	if !strings.Contains(p, want) {
+		t.Fatalf("statePath without a cache dir = %q, want a per-UID scope containing %s — a fixed temp name is a pre-created-symlink lever", p, want)
+	}
+}
+
+// ---------- PID-reuse proof (review finding: R1 minor 3) ----------
+
+const pidHelperEnv = "AGENTDROID_TEST_PID_HELPER"
+
+// TestHelperSleepForPIDCheck re-executes as a long-lived child whose
+// /proc/<pid>/cmdline the parent inspects; argv carries the APK as one
+// exact element, plus nothing else that would accidentally match.
+func TestHelperSleepForPIDCheck(t *testing.T) {
+	if os.Getenv(pidHelperEnv) != "1" {
+		t.Skip("helper process only")
+	}
+	time.Sleep(120 * time.Second)
+}
+
+func TestVerifyRuntimePIDRequiresExactAbsoluteArgElement(t *testing.T) {
+	dir := t.TempDir()
+	apk := filepath.Join(dir, "demo.apk")
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test binary: %v", err)
+	}
+	cmd := exec.Command(exe, "-test.run=TestHelperSleepForPIDCheck$", "-test.timeout=130s", "--", apk)
+	cmd.Env = append(os.Environ(), pidHelperEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	// Wait until /proc actually lists the helper's argv.
+	ready := false
+	for i := 0; i < 100; i++ {
+		if verifyRuntimePID(cmd.Process.Pid, apk) {
+			ready = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("exact argv element match must verify the launcher PID")
+	}
+
+	cases := []struct {
+		name string
+		apk  string
+	}{
+		// A substring hit used to pass: an APK path inside a longer argument
+		// (here the directory prefix of the recorded element) must never
+		// authorize signalling an innocent process group.
+		{"substring of a longer arg is not a proof", dir},
+		{"relative paths never match", "demo.apk"},
+		{"a different apk is not ours", filepath.Join(dir, "other.apk")},
+	}
+	for _, tc := range cases {
+		if verifyRuntimePID(cmd.Process.Pid, tc.apk) {
+			t.Fatalf("%s: verifyRuntimePID(pid, %q) = true, want false", tc.name, tc.apk)
+		}
+	}
 }
