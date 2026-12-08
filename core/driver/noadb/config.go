@@ -33,6 +33,12 @@ const (
 	// EnvArgs overrides the launcher argument template; "{apk}" and "{hook}"
 	// are substituted at launch.
 	EnvArgs = "AGENTDROID_NOADB_ARGS"
+	// EnvHookToken carries the per-launch hook authentication token from
+	// the driver to the launcher: the driver mints it at launch, hands it
+	// over through the launcher's environment (owner-readable only) and
+	// every hook connection must present it in a first-line hello
+	// handshake. See hook.go and docs/ADAPTERS.md.
+	EnvHookToken = "AGENTDROID_HOOK_TOKEN"
 
 	// DefaultLauncher is the ATL launcher binary looked up in PATH. This is
 	// the name upstream installs (gitlab.com/android_translation_layer/

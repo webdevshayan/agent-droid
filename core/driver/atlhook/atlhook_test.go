@@ -298,6 +298,7 @@ func request(t *testing.T, conn net.Conn, req noadb.HookRequest) *noadb.HookResp
 
 func TestServeConnRoundTripAndClose(t *testing.T) {
 	p := startedPeer()
+	t.Setenv(noadb.EnvHookToken, testHookToken)
 	client, server := net.Pipe()
 	defer client.Close()
 
@@ -308,6 +309,10 @@ func TestServeConnRoundTripAndClose(t *testing.T) {
 		close(done)
 	}()
 
+	// The hello handshake is silent: write it directly, then the ops.
+	if _, err := client.Write([]byte(helloLine(testHookToken))); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
 	resp := request(t, client, noadb.HookRequest{Op: noadb.HookOpSnapshot})
 	if !resp.OK || resp.Tree == nil {
 		t.Fatalf("snapshot over the wire = %+v", resp)
@@ -331,6 +336,7 @@ func TestServeConnRoundTripAndClose(t *testing.T) {
 
 func TestServeConnGarbageLineAnswersWithError(t *testing.T) {
 	p := startedPeer()
+	t.Setenv(noadb.EnvHookToken, testHookToken)
 	client, server := net.Pipe()
 	defer client.Close()
 	done := make(chan struct{})
@@ -339,7 +345,8 @@ func TestServeConnGarbageLineAnswersWithError(t *testing.T) {
 		close(done)
 	}()
 
-	if _, err := client.Write([]byte("{not json}\n")); err != nil {
+	// The hello is silent; the first payload line is garbage.
+	if _, err := client.Write([]byte(helloLine(testHookToken) + "{not json}\n")); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := bufio.NewReader(client).ReadString('\n')
