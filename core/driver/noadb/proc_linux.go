@@ -3,9 +3,10 @@
 package noadb
 
 import (
-	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 // verifyRuntimePID guards the re-attach kill against PID reuse: the state
@@ -15,14 +16,21 @@ import (
 // On other Unix systems there is no /proc — see proc_other.go for the
 // trust-the-record behavior the session backends share.
 func verifyRuntimePID(pid int, apk string) bool {
-	if pid <= 0 {
+	if pid <= 0 || !filepath.IsAbs(apk) {
 		return false
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
 		return false
 	}
-	// cmdline is NUL-separated; the APK path is one of the launcher's
-	// arguments, so a substring hit is the identity proof.
-	return bytes.Contains(data, []byte(apk))
+	// cmdline is NUL-separated argv. The proof is an exact element match of
+	// the recorded absolute APK path: a substring hit would also match an
+	// APK path living inside a longer argument (a directory prefix, a
+	// longer filename) and authorize signalling an innocent process group.
+	for _, arg := range strings.Split(string(data), "\x00") {
+		if arg == apk {
+			return true
+		}
+	}
+	return false
 }

@@ -106,8 +106,8 @@ func TestHookIDsAreUniqueAndHex(t *testing.T) {
 	if a == b {
 		t.Fatal("two hook IDs collided")
 	}
-	if len(a) != 16 {
-		t.Fatalf("hook id length = %d, want 16 hex characters", len(a))
+	if len(a) != 32 {
+		t.Fatalf("hook id length = %d, want 32 hex characters (16 random bytes)", len(a))
 	}
 	for _, id := range []string{a, b} {
 		for _, c := range id {
@@ -328,7 +328,7 @@ func garbageHook(t *testing.T) net.Listener {
 
 func TestCallHookReportsAConnectionClosedWithoutAnAnswer(t *testing.T) {
 	ln := swallowHook(t)
-	_, err := callHook(ln.Addr().String(), HookRequest{Op: HookOpSnapshot}, 3*time.Second)
+	_, err := callHook(ln.Addr().String(), "some-token", HookRequest{Op: HookOpSnapshot}, 3*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "closed the connection before answering") {
 		t.Fatalf("callHook = %v, want the silent-close error", err)
 	}
@@ -336,7 +336,7 @@ func TestCallHookReportsAConnectionClosedWithoutAnAnswer(t *testing.T) {
 
 func TestCallHookReportsMalformedResponses(t *testing.T) {
 	ln := garbageHook(t)
-	_, err := callHook(ln.Addr().String(), HookRequest{Op: HookOpSnapshot}, 3*time.Second)
+	_, err := callHook(ln.Addr().String(), "some-token", HookRequest{Op: HookOpSnapshot}, 3*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "decode hook response") {
 		t.Fatalf("callHook = %v, want a decode failure", err)
 	}
@@ -435,7 +435,7 @@ func TestLaunchReportsAStartFailure(t *testing.T) {
 
 func TestCallHookReportsADialFailure(t *testing.T) {
 	addr := HookAddrPrefix + "nothing-listens-here"
-	_, err := callHook(addr, HookRequest{Op: HookOpSnapshot}, 2*time.Second)
+	_, err := callHook(addr, "some-token", HookRequest{Op: HookOpSnapshot}, 2*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "connect driver hook") {
 		t.Fatalf("callHook = %v, want a connect failure", err)
 	}

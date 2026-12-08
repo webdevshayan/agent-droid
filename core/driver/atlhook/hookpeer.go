@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/webdevshayan/agent-droid/core/driver/noadb"
 	"github.com/webdevshayan/agent-droid/core/internal/uitree"
@@ -62,6 +63,13 @@ type peer struct {
 // close command or the process is signalled, then exits 0. A bad command
 // line or an unusable APK exits non-zero with a diagnostic on stderr —
 // exactly what the driver's launch handshake turns into a launch error.
+//
+// Authentication: the peer serves nobody until the driver's per-launch
+// token arrives. AGENTDROID_HOOK_TOKEN (set by the driver in the launcher's
+// environment) is required, and every connection must open with a
+// first-line {"op":"hello","token":...} handshake — an unauthenticated
+// loopback client (or a foreign local user who found the socket) gets an
+// authentication error and a closed connection, never an op.
 func Main(argv []string) int {
 	addr, apk, err := parseArgs(argv)
 	if err != nil {
@@ -103,6 +111,9 @@ func Main(argv []string) int {
 	}
 }
 
+// helloAuthError is the single reply an unauthenticated connection gets.
+const helloAuthError = "hook authentication required: send {\"op\":\"hello\",\"token\":\"<launch token>\"} first"
+
 // IsHookAddr reports whether s looks like a driver-hook address in any
 // shape the contract allows: the "@name" abstract Unix socket form, the
 // --agentdroid-driver=<address> flag form, or a bare filesystem socket
@@ -143,12 +154,30 @@ func parseArgs(argv []string) (addr, apk string, err error) {
 }
 
 // serveConn handles one client connection: newline-delimited requests in,
-// one response per request out. The connection closes on EOF; concurrent
-// connections share the app state behind the mutex.
+// one response per request out. The first line must be the hello handshake
+// carrying the launch token (the driver sets it in the launcher's
+// environment); the handshake itself stays silent on the wire — the driver
+// writes hello and op together and reads exactly one reply per op. A
+// single scanner owns the stream from the first byte, so a client that
+// pipelines hello and op into one segment never loses the op line between
+// readers. The connection closes on EOF; concurrent connections share the
+// app state behind the mutex.
 func (p *peer) serveConn(conn net.Conn, shutdown func()) {
 	defer conn.Close()
+	want := os.Getenv(noadb.EnvHookToken)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 64*1024), noadb.MaxHookMessage)
+	if !sc.Scan() {
+		return
+	}
+	var hello noadb.HookRequest
+	err := json.Unmarshal(sc.Bytes(), &hello)
+	if err != nil || want == "" || hello.Op != noadb.HookOpHello || hello.Token != want {
+		writeResp(conn, &noadb.HookResponse{Error: helloAuthError})
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{}) // the ops bound themselves
 	for sc.Scan() {
 		var req noadb.HookRequest
 		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {

@@ -19,8 +19,9 @@ type noadbState struct {
 	PID     int    `json:"pid"`                // the spawned launcher process
 	Hook    string `json:"hook"`               // filesystem path of the driver hook socket
 	HookDir string `json:"hook_dir,omitempty"` // the per-launch socket dir, removed at close
-	APK     string `json:"apk"`
-	LogPath string `json:"log,omitempty"` // where the launcher's own logs go
+	APK     string `json:"apk"`                // absolute; the PID-reuse proof matches it in /proc argv
+	LogPath string `json:"log,omitempty"`      // where the launcher's own logs go
+	Token   string `json:"token,omitempty"`    // per-launch hook token, presented in the hello handshake
 }
 
 // stateVersion is stamped into every state file the driver writes.
@@ -29,13 +30,16 @@ const stateVersion = 1
 // statePath comes from EnvState (tests and CI use it) and defaults to a file
 // under the user's cache directory — user-scoped and 0700, unlike a fixed
 // name in the OS temp dir that another user could pre-create as a symlink.
+// The headless-container fallback (no usable cache dir) stays defensible on
+// its own terms: it is scoped per-UID under the OS temp dir, so another
+// user's pre-created path is not this user's path.
 func statePath() string {
 	if p := os.Getenv(EnvState); p != "" {
 		return p
 	}
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {
-		dir = os.TempDir() // headless containers without a HOME
+		dir = filepath.Join(os.TempDir(), fmt.Sprintf("agentdroid-%d", os.Getuid()))
 	}
 	return filepath.Join(dir, "agentdroid", "noadb-state.json")
 }

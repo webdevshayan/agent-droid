@@ -62,16 +62,26 @@ func (r *ATL) session(op string) (noadbState, error) {
 	return r.state, nil
 }
 
-// newHookID mints the random suffix of the hook address. The address is
-// unguessable, so a hook can only be reached by whoever launched the
-// runtime (or read the user's state file — the session trust boundary).
+// newHookID mints the random suffix of the hook address: 16 random bytes
+// (128 bits) of unguessability. A crypto/rand failure returns "" — Launch
+// refuses to start rather than degrade the guarantee the trust boundary is
+// built on (a wall-clock fallback is guessable).
 func newHookID() string {
-	var b [8]byte
+	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// The hook address must be unique per launch; a fallback that
-		// still carries time keeps launches distinct without pretending
-		// the strong guarantee held.
-		return strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+		return ""
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// newSessionToken mints the per-launch hook authentication token (128
+// bits of hex) the launcher requires in every connection's hello
+// handshake. Like newHookID, a crypto/rand failure returns "" and aborts
+// the launch — a session without a token has no trust boundary at all.
+func newSessionToken() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
 	}
 	return hex.EncodeToString(b[:])
 }
@@ -82,6 +92,14 @@ func newHookID() string {
 // file; a launcher that fails to open its hook is killed before the error
 // returns, so a failed launch never leaks a process.
 func (r *ATL) Launch(apk string) error {
+	// The state file records the resolved absolute path: the PID-reuse
+	// proof matches whole argv elements of /proc/<pid>/cmdline, and a
+	// relative path would never match (nor should it).
+	abs, err := filepath.Abs(apk)
+	if err != nil {
+		return fmt.Errorf("launch: resolve apk path: %w", err)
+	}
+	apk = abs
 	if !strings.EqualFold(filepath.Ext(apk), ".apk") {
 		return fmt.Errorf("launch: %q does not look like an APK (.apk)", apk)
 	}
@@ -108,9 +126,22 @@ func (r *ATL) Launch(apk string) error {
 	// in /proc/net/unix and connects still got ECONNREFUSED). The relay
 	// supports both; the path form is portable. Deterministic per-launch
 	// directory so a later `close` from another process can clean up.
-	hookDir := filepath.Join(os.TempDir(), "agentdroid-noadb-"+newHookID())
+	hookID := newHookID()
+	if hookID == "" {
+		return errors.New("launch: crypto/rand unavailable for the hook address")
+	}
+	hookDir := filepath.Join(os.TempDir(), "agentdroid-noadb-"+hookID)
 	if err := os.MkdirAll(hookDir, 0o700); err != nil {
 		return fmt.Errorf("launch: create hook socket dir: %w", err)
+	}
+	// The per-launch hook token: the launcher requires it in every
+	// connection's hello handshake, and it travels only through the
+	// launcher's environment — owner-readable on /proc, never on a
+	// command line or in a world-readable file.
+	token := newSessionToken()
+	if token == "" {
+		os.RemoveAll(hookDir)
+		return errors.New("launch: crypto/rand unavailable for the hook token")
 	}
 	hook := filepath.Join(hookDir, "hook.sock")
 	args := cfg.substituteArgs(apk, hook)
@@ -122,7 +153,10 @@ func (r *ATL) Launch(apk string) error {
 	// environment so the hook finds it regardless of the launcher's PATH.
 	if imp, err := exec.LookPath("import"); err == nil {
 		cmd.Env = append(os.Environ(), "AGENTDROID_IMPORT="+imp)
+	} else {
+		cmd.Env = os.Environ() // never strip the launcher's environment
 	}
+	cmd.Env = append(cmd.Env, EnvHookToken+"="+token)
 	// The launcher must not inherit the CLI's stdio: a runtime holding the
 	// caller's pipes keeps every pipeline open for as long as the app runs
 	// (the session launcher hit the same trap). A dedicated 0600 log file
@@ -148,7 +182,7 @@ func (r *ATL) Launch(apk string) error {
 		return fmt.Errorf("launch: %w (runtime log: %s)", err, logPath)
 	}
 
-	st := noadbState{Version: stateVersion, PID: cmd.Process.Pid, Hook: hook, APK: apk, LogPath: logPath, HookDir: hookDir}
+	st := noadbState{Version: stateVersion, PID: cmd.Process.Pid, Hook: hook, APK: apk, LogPath: logPath, HookDir: hookDir, Token: token}
 	if err := saveState(st); err != nil {
 		stopChild(cmd, exited)
 		os.RemoveAll(hookDir)
@@ -251,7 +285,7 @@ func (r *ATL) Close() error {
 	// A graceful close over the hook is best effort: a dead hook or an
 	// unhappy reply both fall through to the process-group kill, which is
 	// the authority on shutdown.
-	if resp, cerr := callHook(s.Hook, HookRequest{Op: HookOpClose}, closeHookTimeout); cerr == nil {
+	if resp, cerr := callHook(s.Hook, s.Token, HookRequest{Op: HookOpClose}, closeHookTimeout); cerr == nil {
 		_ = hookErrorOnFail(resp)
 	}
 	if r.live {
@@ -270,6 +304,12 @@ func (r *ATL) Close() error {
 	// missing HookDir (older state files) simply cleans nothing.
 	if s.HookDir != "" {
 		_ = os.RemoveAll(s.HookDir)
+	}
+	// The launcher's log served its purpose with the session gone; every
+	// launch→close cycle used to leak one 0600 file in the OS temp dir.
+	// Failed launches keep theirs — the launch error references the path.
+	if s.LogPath != "" {
+		_ = os.Remove(s.LogPath)
 	}
 	r.closed = true
 	r.state = noadbState{}
@@ -291,7 +331,7 @@ func (r *ATL) Dump() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := callHook(s.Hook, HookRequest{Op: HookOpSnapshot}, hookCallTimeout)
+	resp, err := callHook(s.Hook, s.Token, HookRequest{Op: HookOpSnapshot}, hookCallTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +393,7 @@ func (r *ATL) Tap(x, y int) error {
 	if err != nil {
 		return err
 	}
-	resp, err := callHook(s.Hook, HookRequest{Op: HookOpTap, X: x, Y: y}, hookCallTimeout)
+	resp, err := callHook(s.Hook, s.Token, HookRequest{Op: HookOpTap, X: x, Y: y}, hookCallTimeout)
 	if err != nil {
 		return err
 	}
@@ -376,7 +416,7 @@ func (r *ATL) Type(text string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := callHook(s.Hook, HookRequest{Op: HookOpType, Text: text}, hookCallTimeout)
+	resp, err := callHook(s.Hook, s.Token, HookRequest{Op: HookOpType, Text: text}, hookCallTimeout)
 	if err != nil {
 		return err
 	}
@@ -401,7 +441,7 @@ func (r *ATL) Swipe(x1, y1, x2, y2, durationMs int) error {
 		return err
 	}
 	req := HookRequest{Op: HookOpSwipe, X: x1, Y: y1, X2: x2, Y2: y2, MS: durationMs}
-	resp, err := callHook(s.Hook, req, hookCallTimeout)
+	resp, err := callHook(s.Hook, s.Token, req, hookCallTimeout)
 	if err != nil {
 		return err
 	}
@@ -420,7 +460,7 @@ func (r *ATL) Key(code int) error {
 	if err != nil {
 		return err
 	}
-	resp, err := callHook(s.Hook, HookRequest{Op: HookOpKey, Code: code}, hookCallTimeout)
+	resp, err := callHook(s.Hook, s.Token, HookRequest{Op: HookOpKey, Code: code}, hookCallTimeout)
 	if err != nil {
 		return err
 	}
@@ -438,7 +478,7 @@ func (r *ATL) Screenshot() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := callHook(s.Hook, HookRequest{Op: HookOpScreenshot}, hookCallTimeout)
+	resp, err := callHook(s.Hook, s.Token, HookRequest{Op: HookOpScreenshot}, hookCallTimeout)
 	if err != nil {
 		return nil, err
 	}
