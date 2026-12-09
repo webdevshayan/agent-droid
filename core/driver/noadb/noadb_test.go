@@ -710,3 +710,32 @@ func TestLaunchPersistsAbsoluteAPKPath(t *testing.T) {
 		t.Fatalf("state APK = %q, want the resolved absolute path — the PID-reuse check matches whole argv elements", st.APK)
 	}
 }
+
+// TestCannedHookNeverAnswersTheHelloHandshake pins the wire contract on the
+// canned double: it must consume the hello handshake and block on the
+// request line — answering or closing on the hello alone makes callHook's
+// request write race the double's close, the broken-pipe flake the race
+// lane caught (CI race-short red on the winedroid-driver head).
+func TestCannedHookNeverAnswersTheHelloHandshake(t *testing.T) {
+	ln := startCannedHook(t, &noadb.HookResponse{OK: true})
+	conn, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial the double: %v", err)
+	}
+	defer conn.Close()
+	hello := []byte("{\"op\":\"hello\",\"token\":\"t\"}\n")
+	if _, err := conn.Write(hello); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	buf := make([]byte, 4096)
+	n, rerr := conn.Read(buf)
+	if rerr != nil && !os.IsTimeout(rerr) {
+		t.Fatalf("startCannedHook closed the connection on the hello handshake")
+	}
+	if n > 0 {
+		t.Fatalf("startCannedHook answered the hello handshake with %q", buf[:n])
+	}
+}
