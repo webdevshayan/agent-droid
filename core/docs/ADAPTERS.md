@@ -32,13 +32,18 @@ same protocol on stdin/stdout for embedding or testing.
 error rather than pretending. Nothing in the orchestrator assumes data that is
 not there.
 
-**The no-adb runtime already delivers the full loop for ATL apps.** The
-in-process `--runtime no-adb` driver (`core/driver/noadb`) spawns the ATL
-launcher and consumes its **driver hook** — an NDJSON endpoint on an
-abstract Unix socket carrying the view tree, input events and PNG frames
-(contract: `core/driver/noadb/hook.go`; reference implementation:
-`core/driver/atlhook`, runnable via `core/cmd/hookpeer`). The upstream side
-is no longer hypothetical: **a working patch ships in
+**The no-adb runtime already delivers the full loop for ATL apps — and the
+same engine now drives WineDroid.** The in-process `--runtime no-adb`
+driver (`core/driver/noadb`) spawns the ATL launcher and consumes its
+**driver hook** — an NDJSON endpoint on an abstract Unix socket carrying
+the view tree, input events and PNG frames (contract:
+`core/driver/noadb/hook.go`; reference implementation: `core/driver/atlhook`,
+runnable via `core/cmd/hookpeer`). Since issue #4 the engine is identity-
+parameterized (`noadb.Config` / `noadb.OpenWith`): `core/driver/winedroid`
+runs the identical contract against the WineDroid launcher
+(`agentdroid --runtime winedroid …`, state override
+`AGENTDROID_WINEDROID_STATE`), with one honest deviation recorded below.
+The upstream ATL side is no longer hypothetical: **a working patch ships in
 `core/driver/noadb/atl/`** — it turns the ATL launcher into a driver-hook
 endpoint (new `--agentdroid-driver=<address>` flag, loopback-TCP Java hook
 plus an abstract-socket relay in the launcher). Build it with
@@ -82,6 +87,35 @@ backend as the reference implementation. Once a runtime exposes either hook,
 wire it into `processBackend` (`internal/runtime/process.go`) — the session
 protocol, refs, rendering and tests stay untouched.
 
+## WineDroid driver deviations (issue #4)
+
+The `winedroid` driver shares the no-adb engine, the hook wire contract and
+the hello-token handshake; what differs, and why:
+
+1. **Upstream accessor pending.** WineDroid's equivalent hook is a small
+   patch in its window-management layer (see the table above); it does not
+   exist upstream yet. Until it lands, `agentdroid --runtime winedroid
+   launch demo.apk` spawns the launcher, waits the standard hook deadline,
+   and fails with a message that names this document — never a fake
+   success. Everything short of the runtime-side hook (process spawn,
+   handshake, state persistence, close) is real and covered by the test
+   suite, mirroring how the no-adb driver behaved before the ATL patch
+   shipped.
+2. **Driver default arguments carry the hook flag.** The driver's default
+   `AGENTDROID_WINEDROID_ARGS` template is `--agentdroid-driver={hook}
+   {apk}` — the same convention the ATL patch implements. The session
+   backend (`processBackend`) keeps its documented `{apk}` default because
+   it spawns the launcher without a hook. Two consumers of one variable,
+   two documented defaults; set `AGENTDROID_WINEDROID_ARGS` explicitly if
+   you need the other shape.
+3. **Separate state identity.** The state file override is
+   `AGENTDROID_WINEDROID_STATE` (default `<cache>/agentdroid/
+   winedroid-state.json`), so a no-adb session and a winedroid session can
+   coexist; a stale no-adb state file is never read as a winedroid session.
+4. **Missing-launcher error is doc-anchored.** Unlike ATL, no upstream URL
+   is promised: the error names the runtime, the `AGENTDROID_WINEDROID_BIN`
+   override and this document.
+
 ## Environment overrides
 
 | Variable                  | Effect                                        |
@@ -90,7 +124,8 @@ protocol, refs, rendering and tests stay untouched.
 | `AGENTDROID_ATL_ARGS`     | Argument template for the launcher; `{apk}` is substituted (default: `{apk}`) |
 | `AGENTDROID_HOOK_TOKEN`   | The per-launch hook authentication token. The driver mints it at launch and sets it in the launcher's environment; adapters that run the hook by hand (manual smoke tests) must set it themselves — the hook serves nobody without it |
 | `AGENTDROID_WINEDROID_BIN`| WineDroid launcher binary (default: `winedroid` in PATH) |
-| `AGENTDROID_WINEDROID_ARGS`| Argument template (default: `{apk}`)         |
+| `AGENTDROID_WINEDROID_ARGS`| Argument template (default: `{apk}`; the `--runtime winedroid` driver defaults to `--agentdroid-driver={hook} {apk}` — see the deviations section) |
+| `AGENTDROID_WINEDROID_STATE` | State file override for the winedroid driver (default `<cache>/agentdroid/winedroid-state.json`) |
 
 `--runtime-bin` on the CLI overrides the adapter binary itself (used by the
 test suite to re-exec its own binary).

@@ -107,7 +107,6 @@ func TestParseSessionModeErrors(t *testing.T) {
 		{"launch session without runtime", []string{"launch", "demo.apk", "--session", "s1"}, "requires --runtime fake-login, atl or winedroid"},
 		{"launch session with adb", []string{"launch", "demo.apk", "--runtime", "adb", "--session", "s1"}, "requires --runtime fake-login, atl or winedroid"},
 		{"atl without session", []string{"launch", "demo.apk", "--runtime", "atl"}, "persistent sessions"},
-		{"winedroid without session", []string{"install", "demo.apk", "--runtime", "winedroid"}, "persistent sessions"},
 		{"attach with adb runtime", []string{"snapshot", "--runtime", "adb", "--session", "s1"}, "drop --runtime"},
 		{"devices with session", []string{"devices", "--session", "s1"}, "adb runtime only"},
 		{"swipe in session", []string{"swipe", "@e1", "@e2", "--session", "s1"}, "not supported in session mode"},
