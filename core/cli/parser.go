@@ -33,6 +33,7 @@ const (
 	VerbHelp       Verb = "help"
 	VerbVersion    Verb = "version"
 	VerbServe      Verb = "serve"
+	VerbApk        Verb = "apk"
 )
 
 // Runtime selectors for the --runtime flag. adb and fake run in-process —
@@ -78,6 +79,7 @@ type Command struct {
 	Path   string // install/launch APK path
 	Out    string // screenshot output path; "" = PNG to stdout
 	XML    bool   // snapshot: print the raw view-tree dump
+	JSON   bool   // apk inspect: machine-readable output
 	Coords []int  // swipe coordinate mode: x1 y1 x2 y2
 
 	// Session mode: zero-storage runtime daemons behind driver.RT.
@@ -211,6 +213,8 @@ func Parse(argv []string) (Command, error) {
 			c.RuntimeBin, binSet = argv[i], true
 		case arg == "--xml":
 			c.XML = true
+		case arg == "--json":
+			c.JSON = true
 		case arg == "--out":
 			if c.Out != "" {
 				return c, errors.New("duplicate flag --out")
@@ -372,6 +376,21 @@ func Parse(argv []string) (Command, error) {
 		}
 		c.Verb = VerbServe
 
+	case VerbApk:
+		// apk inspect <path> — the static inspector needs no device, no
+		// session and no runtime selection: it reads the file and nothing
+		// else (zero-trust: parsing bytes, never executing them).
+		if len(pos) != 3 {
+			return c, errors.New("apk wants: apk inspect <apk-file>")
+		}
+		if pos[1] != "inspect" {
+			return c, fmt.Errorf("unknown apk subcommand %q; want inspect", pos[1])
+		}
+		if pos[2] == "" {
+			return c, errors.New("apk inspect: path is empty")
+		}
+		c.Verb, c.Path = VerbApk, pos[2]
+
 	case VerbHelp, VerbVersion:
 		c.Verb = Verb(pos[0])
 
@@ -384,6 +403,9 @@ func Parse(argv []string) (Command, error) {
 	// ignoring a typo.
 	if c.XML && c.Verb != VerbSnapshot {
 		return c, errors.New("flag --xml only applies to snapshot")
+	}
+	if c.JSON && c.Verb != VerbApk {
+		return c, errors.New("flag --json only applies to apk inspect")
 	}
 	if c.Out != "" && c.Verb != VerbScreenshot {
 		return c, errors.New("flag --out only applies to screenshot")
@@ -425,8 +447,11 @@ func Parse(argv []string) (Command, error) {
 			return c, fmt.Errorf("%s runtimes are persistent sessions; add --session <name>", c.Runtime)
 		}
 	}
-	if serialSet && (sessionSet || c.Verb == VerbServe || c.Verb == VerbHelp || c.Verb == VerbVersion || c.Runtime == RuntimeFake || c.Runtime == RuntimeFakeLogin || c.Runtime == RuntimeATL || c.Runtime == RuntimeWineDroid) {
+	if serialSet && (sessionSet || c.Verb == VerbServe || c.Verb == VerbHelp || c.Verb == VerbVersion || c.Verb == VerbApk || c.Runtime == RuntimeFake || c.Runtime == RuntimeFakeLogin || c.Runtime == RuntimeATL || c.Runtime == RuntimeWineDroid) {
 		return c, errors.New("flag --serial applies to the adb runtime only")
+	}
+	if sessionSet && c.Verb == VerbApk {
+		return c, errors.New("apk inspect reads a local file; drop --session")
 	}
 	return c, nil
 }

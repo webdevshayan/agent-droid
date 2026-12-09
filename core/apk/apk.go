@@ -21,31 +21,29 @@
 package apk
 
 import (
-	"errors"
+	"encoding/json"
 	"fmt"
+	"strings"
 )
-
-// errNotImplemented marks the contract-first stubs: the surface below is
-// pinned by contract_test.go before the decoder exists (TDD two-commit).
-var errNotImplemented = errors.New("apk: decoder not implemented yet — contract tests pin the surface first")
 
 // Manifest is the subset of AndroidManifest.xml the inspector reports:
 // identity, SDK floors, permissions, components, launchable entry points
 // and the debuggable flag. It is the direct product of parsing the binary
 // AXML — no file-level facts (sizes, hashes, signing) live here.
 type Manifest struct {
-	Package     string   `json:"package"`
-	VersionName string   `json:"version_name"`
-	VersionCode int64    `json:"version_code"`
-	MinSDK      int64    `json:"min_sdk"`
-	TargetSDK   int64    `json:"target_sdk"`
-	Permissions []string `json:"permissions"`
-	Activities  []string `json:"activities"`
-	Services    []string `json:"services"`
-	Receivers   []string `json:"receivers"`
-	Providers   []string `json:"providers"`
-	Launchables []string `json:"launchables"`
-	Debuggable  bool     `json:"debuggable"`
+	Package         string   `json:"package"`
+	VersionName     string   `json:"version_name"`
+	VersionCode     int64    `json:"version_code"`
+	MinSDK          int64    `json:"min_sdk"`
+	TargetSDK       int64    `json:"target_sdk"`
+	Permissions     []string `json:"permissions"`
+	Activities      []string `json:"activities"`
+	ActivityAliases []string `json:"activity_aliases"`
+	Services        []string `json:"services"`
+	Receivers       []string `json:"receivers"`
+	Providers       []string `json:"providers"`
+	Launchables     []string `json:"launchables"`
+	Debuggable      bool     `json:"debuggable"`
 }
 
 // Info is the full inspector report: the manifest facts plus the file-level
@@ -60,30 +58,54 @@ type Info struct {
 	SHA256    string   `json:"sha256"`
 }
 
-// ParseManifest decodes a binary AndroidManifest.xml (the raw AXML bytes)
-// into a Manifest. The input must be exactly the manifest chunk stream —
-// bounded validation rejects truncations, corrupted headers, string-pool
-// overflows and mid-file corruption with loud errors.
-func ParseManifest(man []byte) (*Manifest, error) {
-	return nil, fmt.Errorf("%w (ParseManifest)", errNotImplemented)
-}
-
-// Inspect statically reads the APK at path and returns the full report.
-// It never runs the APK, never extracts payload to disk, and rejects
-// files that are not valid ZIP archives or whose manifest does not decode.
-func Inspect(path string) (*Info, error) {
-	return nil, fmt.Errorf("%w (Inspect)", errNotImplemented)
-}
-
-// JSON renders the report as machine-readable JSON. The provenance fields
-// (size_bytes, sha256) are always included.
+// JSON renders the report as machine-readable JSON with the provenance
+// fields (size_bytes, sha256) always included.
 func (i *Info) JSON() ([]byte, error) {
-	return nil, fmt.Errorf("%w (JSON)", errNotImplemented)
+	if i == nil {
+		return nil, fmt.Errorf("apk: JSON of a nil report")
+	}
+	raw, err := json.MarshalIndent(i, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("apk: render JSON: %w", err)
+	}
+	return raw, nil
 }
 
 // Format renders the report as the human-readable table used by
 // `agentdroid apk inspect`. The provenance line (bytes + SHA-256) is
 // always included.
 func (i *Info) Format() string {
-	return ""
+	if i == nil {
+		return ""
+	}
+	var b strings.Builder
+	row := func(label, value string) {
+		fmt.Fprintf(&b, "%-14s%s\n", label, value)
+	}
+	list := func(label string, items []string) {
+		row(label, fmt.Sprintf("%d", len(items)))
+		for _, s := range items {
+			fmt.Fprintf(&b, "  %s\n", s)
+		}
+	}
+	row("package", i.Package)
+	row("versionName", i.VersionName)
+	row("versionCode", fmt.Sprintf("%d", i.VersionCode))
+	row("sdk", fmt.Sprintf("min %d / target %d", i.MinSDK, i.TargetSDK))
+	list("permissions", i.Permissions)
+	row("components", fmt.Sprintf("%d activities / %d services / %d receivers / %d providers",
+		len(i.Activities), len(i.Services), len(i.Receivers), len(i.Providers)))
+	list("activities", i.Activities)
+	list("aliases", i.ActivityAliases)
+	list("services", i.Services)
+	list("receivers", i.Receivers)
+	list("providers", i.Providers)
+	row("launchables", strings.Join(i.Launchables, ", "))
+	row("abis", strings.Join(i.ABIs, ", "))
+	row("dex", strings.Join(i.DexFiles, ", "))
+	row("signing", strings.Join(i.Signing, ", "))
+	row("debuggable", fmt.Sprintf("%t", i.Debuggable))
+	row("size", fmt.Sprintf("%d bytes", i.SizeBytes))
+	row("sha256", i.SHA256)
+	return b.String()
 }
