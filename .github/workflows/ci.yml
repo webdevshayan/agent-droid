@@ -96,24 +96,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: core/go.mod
-      - name: Fake runtime end-to-end (no adb needed)
+      - name: Sim runtime end-to-end (no adb needed)
         run: |
           set -e
           go build -o /tmp/agentdroid ./core/cmd/agentdroid
           /tmp/agentdroid help > /dev/null
           /tmp/agentdroid --version | grep -q agentdroid
-          # The fake launch now stats the APK like every other runtime (AGD-07):
+          # The sim launch now stats the APK like every other runtime (AGD-07):
           # hand it a real file.
           printf 'PK\x03\x04 demo payload' > /tmp/demo.apk
-          /tmp/agentdroid --runtime fake launch /tmp/demo.apk
-          /tmp/agentdroid --runtime fake snapshot | grep -q 'Sign in'
-          /tmp/agentdroid --runtime fake tap @e2
-          /tmp/agentdroid --runtime fake type 'demo@gmail.com'
-          /tmp/agentdroid --runtime fake tap @e3
-          /tmp/agentdroid --runtime fake snapshot | grep -q 'Welcome, demo@gmail.com'
-          /tmp/agentdroid --runtime fake screenshot > /tmp/screen.png
+          /tmp/agentdroid --runtime sim launch /tmp/demo.apk
+          /tmp/agentdroid --runtime sim snapshot | grep -q 'Sign in'
+          /tmp/agentdroid --runtime sim tap @e2
+          /tmp/agentdroid --runtime sim type 'demo@gmail.com'
+          /tmp/agentdroid --runtime sim tap @e3
+          /tmp/agentdroid --runtime sim snapshot | grep -q 'Welcome, demo@gmail.com'
+          /tmp/agentdroid --runtime sim screenshot > /tmp/screen.png
           test -s /tmp/screen.png
-          /tmp/agentdroid --runtime fake close
+          /tmp/agentdroid --runtime sim close
       - name: Graceful failures without adb
         run: |
           set -e

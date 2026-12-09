@@ -19,12 +19,12 @@ import (
 
 // Runtime choices and session naming. fake-login is the session daemon's
 // simulated app — the zero-storage email/password login app. It is a
-// different simulated app from the in-process `--runtime fake` demo app
-// (core/driver/fake.go), which is why the names differ.
+// different simulated app from the in-process `--runtime sim` demo app
+// (core/driver/sim.go), which is why the names differ.
 const (
 	RuntimeATL       = "atl"
 	RuntimeWineDroid = "winedroid"
-	RuntimeFake      = "fake"       // in-process demo driver (not served)
+	RuntimeSim       = "sim"        // in-process demo driver (not served)
 	RuntimeFakeLogin = "fake-login" // session backend: simulated login app
 	DefaultSession   = "default"
 )

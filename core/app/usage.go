@@ -8,7 +8,7 @@ against the CURRENT screen, so run ` + "`snapshot`" + ` again after every action
 
 Usage:
   agentdroid devices                      list attached devices (adb runtime)
-  agentdroid launch <path.apk>            install+start an app (fake: session start)
+  agentdroid launch <path.apk>            install+start an app (sim: session start)
   agentdroid install <path.apk>           alias of launch
   agentdroid close                        end the session (adb: HOME key)
   agentdroid snapshot [--xml]             print screen elements as refs
@@ -19,7 +19,9 @@ Usage:
   agentdroid screenshot [--out <path>]    capture a PNG (no --out: stdout)
   agentdroid clear @eN                    focus element, then delete its text
   agentdroid back | home                  system navigation keys
-  agentdroid --runtime fake <command>     run against the simulated app
+  agentdroid --runtime sim <command>      run against the simulated app
+  agentdroid --runtime no-adb <command>   run an APK via the Android Translation Layer
+                                          (a plain Linux process — no adb, no emulator)
   agentdroid [--serial <id>] <command>    target a specific device (adb)
   agentdroid launch <path.apk> --session <name> [--runtime fake-login|atl|winedroid]
                                           start a zero-storage runtime session
@@ -29,9 +31,9 @@ Usage:
   agentdroid help | --version             this text / build version
 
 Try it with no device at all:
-  agentdroid --runtime fake launch demo.apk
-  agentdroid --runtime fake snapshot
-  agentdroid --runtime fake tap @e3
+  agentdroid --runtime sim launch demo.apk
+  agentdroid --runtime sim snapshot
+  agentdroid --runtime sim tap @e3
 
 Agent loop:
   1. agentdroid snapshot        -> read @eN refs, decide what to do
