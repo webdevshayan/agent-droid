@@ -17,6 +17,7 @@ import (
 	"github.com/webdevshayan/agent-droid/core/device"
 	"github.com/webdevshayan/agent-droid/core/driver"
 	"github.com/webdevshayan/agent-droid/core/driver/noadb"
+	"github.com/webdevshayan/agent-droid/core/driver/winedroid"
 	"github.com/webdevshayan/agent-droid/core/internal/protocol"
 	"github.com/webdevshayan/agent-droid/core/internal/runtime"
 	"github.com/webdevshayan/agent-droid/core/snapshot"
@@ -89,6 +90,9 @@ func openDriver(cmd cli.Command) (driver.Driver, error) {
 	}
 	if cmd.Runtime == cli.RuntimeNoADB {
 		return noadb.Open(), nil
+	}
+	if cmd.Runtime == cli.RuntimeWineDroid {
+		return winedroid.Open()
 	}
 	c, err := device.New(cmd.Serial, nil)
 	if err != nil {

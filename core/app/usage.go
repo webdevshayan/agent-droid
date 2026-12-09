@@ -22,6 +22,8 @@ Usage:
   agentdroid --runtime sim <command>      run against the simulated app
   agentdroid --runtime no-adb <command>   run an APK via the Android Translation Layer
                                           (a plain Linux process — no adb, no emulator)
+  agentdroid --runtime winedroid <command>  run an APK via the WineDroid launcher
+                                          (same driver hook, different host layer)
   agentdroid [--serial <id>] <command>    target a specific device (adb)
   agentdroid launch <path.apk> --session <name> [--runtime fake-login|atl|winedroid]
                                           start a zero-storage runtime session

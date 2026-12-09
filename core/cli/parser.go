@@ -427,7 +427,10 @@ func Parse(argv []string) (Command, error) {
 			}
 		}
 	} else if c.Verb == VerbLaunch || c.Verb == VerbInstall {
-		if c.Runtime == RuntimeATL || c.Runtime == RuntimeWineDroid || c.Runtime == RuntimeFakeLogin {
+		// fake-login and atl are persistent session-daemon runtimes.
+		// winedroid also runs direct: the driver path (issue #4) is
+		// in-process, like no-adb — no daemon, no --session.
+		if c.Runtime == RuntimeATL || c.Runtime == RuntimeFakeLogin {
 			return c, fmt.Errorf("%s runtimes are persistent sessions; add --session <name>", c.Runtime)
 		}
 	}

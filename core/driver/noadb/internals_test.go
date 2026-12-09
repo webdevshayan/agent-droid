@@ -129,7 +129,7 @@ func TestStatePathDefaultLandsInTheCacheDir(t *testing.T) {
 			os.Unsetenv(EnvState)
 		}
 	})
-	p := statePath()
+	p := atlConfig().statePath()
 	if !strings.Contains(p, "noadb-state.json") {
 		t.Fatalf("default state path = %q", p)
 	}
@@ -152,7 +152,7 @@ func TestStatePathFallsBackToTempWithoutAHome(t *testing.T) {
 	})
 	// Headless containers without a HOME must not crash the driver: the
 	// state path degrades into the OS temp dir.
-	if p := statePath(); !strings.HasPrefix(p, os.TempDir()) {
+	if p := atlConfig().statePath(); !strings.HasPrefix(p, os.TempDir()) {
 		t.Fatalf("state path without a cache dir = %q, want it under %s", p, os.TempDir())
 	}
 }
@@ -361,7 +361,7 @@ func TestRemoveStateSurfacesRemovalFailures(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(inner, "blocker"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeState(); err == nil {
+	if err := atlConfig().removeState(); err == nil {
 		t.Fatal("removing a non-empty directory must fail, not silently succeed")
 	}
 }
@@ -467,7 +467,7 @@ func TestStatePathTempFallbackIsPerUID(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv("XDG_CACHE_HOME", "")
 
-	p := statePath()
+	p := atlConfig().statePath()
 	if !strings.HasPrefix(p, os.TempDir()) {
 		t.Fatalf("statePath without a cache dir = %q, want under %s", p, os.TempDir())
 	}

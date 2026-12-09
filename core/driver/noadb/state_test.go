@@ -18,14 +18,14 @@ func setStateDir(t *testing.T) string {
 
 func TestStateRoundTrip(t *testing.T) {
 	setStateDir(t)
-	if _, ok := loadState(); ok {
+	if _, ok := atlConfig().loadState(); ok {
 		t.Fatal("no state must read as no session")
 	}
 	want := noadbState{Version: stateVersion, PID: 4242, Hook: HookAddrPrefix + "abc", APK: "/tmp/demo.apk"}
-	if err := saveState(want); err != nil {
+	if err := atlConfig().saveState(want); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	got, ok := loadState()
+	got, ok := atlConfig().loadState()
 	if !ok {
 		t.Fatal("saved state must load")
 	}
@@ -39,7 +39,7 @@ func TestStateCorruptFileReadsAsNoSession(t *testing.T) {
 	if err := os.WriteFile(p, []byte("{\"version\": 1, \"pid\": "), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := loadState(); ok {
+	if _, ok := atlConfig().loadState(); ok {
 		t.Fatal("corrupt state must read as no session")
 	}
 }
@@ -49,7 +49,7 @@ func TestStateUnknownVersionReadsAsNoSession(t *testing.T) {
 	if err := os.WriteFile(p, []byte("{\"version\": 99, \"pid\": 1, \"hook\": \"@x\", \"apk\": \"a\"}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := loadState(); ok {
+	if _, ok := atlConfig().loadState(); ok {
 		t.Fatal("a state file from another version must read as no session")
 	}
 }
@@ -59,7 +59,7 @@ func TestStateOversizedFileReadsAsNoSession(t *testing.T) {
 	if err := os.WriteFile(p, []byte(strings.Repeat("x", maxStateBytes+1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := loadState(); ok {
+	if _, ok := atlConfig().loadState(); ok {
 		t.Fatal("oversized state must read as no session, never become an allocation lever")
 	}
 }
@@ -71,7 +71,7 @@ func TestStateSaveFailureSurfaces(t *testing.T) {
 	if err := os.MkdirAll(p, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	err := saveState(noadbState{Version: stateVersion, PID: 1})
+	err := atlConfig().saveState(noadbState{Version: stateVersion, PID: 1})
 	if err == nil || !strings.Contains(err.Error(), p) {
 		t.Fatalf("save failure = %v, want an error naming %s", err, p)
 	}
@@ -79,7 +79,7 @@ func TestStateSaveFailureSurfaces(t *testing.T) {
 
 func TestRemoveStateToleratesMissingFile(t *testing.T) {
 	setStateDir(t)
-	if err := removeState(); err != nil {
+	if err := atlConfig().removeState(); err != nil {
 		t.Fatalf("remove without a file = %v", err)
 	}
 }
@@ -94,7 +94,7 @@ func TestEnsureStateDirUnderAFileFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(EnvState, filepath.Join(file, "nested", "noadb-state.json"))
-	if err := ensureStateDir(statePath()); err == nil {
+	if err := ensureStateDir(atlConfig().statePath()); err == nil {
 		t.Fatal("ensureStateDir must fail when the parent is a file")
 	}
 }
