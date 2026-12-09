@@ -539,3 +539,55 @@ func TestVerifyRuntimePIDRequiresExactAbsoluteArgElement(t *testing.T) {
 		}
 	}
 }
+
+// helloHandshakeViolation dials a hook double, performs only the hello
+// handshake, and reports the contract violation, or "" when the double
+// correctly stays silent until a request line arrives. The hook wire
+// contract (hook.go: "the hook answers the request, never the handshake
+// itself") obliges every stand-in to block on the request line: a double
+// that acts on the hello alone makes the client's request write race the
+// double's close — exactly the broken-pipe flake the race lane caught.
+func helloHandshakeViolation(t *testing.T, ln net.Listener) string {
+	t.Helper()
+	conn, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial the double: %v", err)
+	}
+	defer conn.Close()
+	// The exact hello line callHook writes first on every connection.
+	hello := []byte("{\"op\":\"hello\",\"token\":\"t\"}\n")
+	if _, err := conn.Write(hello); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	// A protocol-true double is blocked reading the request line now: no
+	// bytes and no close within the deadline. Bytes mean it answered the
+	// handshake; an early EOF means it closed on the handshake. Both are
+	// deterministic here — no scheduling lottery involved.
+	if err := conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	buf := make([]byte, 4096)
+	n, rerr := conn.Read(buf)
+	if rerr != nil && !os.IsTimeout(rerr) {
+		return "closed the connection on the hello handshake"
+	}
+	if n > 0 {
+		return fmt.Sprintf("answered the hello handshake with %q", buf[:n])
+	}
+	return ""
+}
+
+// TestHookDoublesNeverAnswerTheHelloHandshake pins the wire contract on the
+// fault-injecting doubles: the hello handshake is consumed, never acted on.
+func TestHookDoublesNeverAnswerTheHelloHandshake(t *testing.T) {
+	t.Run("swallow closes on the hello", func(t *testing.T) {
+		if v := helloHandshakeViolation(t, swallowHook(t)); v != "" {
+			t.Fatalf("swallowHook %s", v)
+		}
+	})
+	t.Run("garbage answers the hello", func(t *testing.T) {
+		if v := helloHandshakeViolation(t, garbageHook(t)); v != "" {
+			t.Fatalf("garbageHook %s", v)
+		}
+	})
+}
