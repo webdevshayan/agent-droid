@@ -151,3 +151,40 @@ func TestParseHelpShortCircuits(t *testing.T) {
 		}
 	}
 }
+
+func TestParseApkInspect(t *testing.T) {
+	cmd, err := cli.Parse([]string{"apk", "inspect", "/tmp/demo.apk"})
+	if err != nil {
+		t.Fatalf("Parse apk inspect: %v", err)
+	}
+	if cmd.Verb != cli.VerbApk || cmd.Path != "/tmp/demo.apk" {
+		t.Fatalf("verb=%q path=%q, want apk /tmp/demo.apk", cmd.Verb, cmd.Path)
+	}
+	if cmd.JSON {
+		t.Fatal("--json must default to false")
+	}
+
+	cmd, err = cli.Parse([]string{"apk", "inspect", "/tmp/demo.apk", "--json"})
+	if err != nil {
+		t.Fatalf("Parse with --json: %v", err)
+	}
+	if !cmd.JSON {
+		t.Fatal("--json must parse to true")
+	}
+
+	for _, argv := range [][]string{
+		{"apk"},
+		{"apk", "inspect"},
+		{"apk", "inspect", ""},
+		{"apk", "verify", "/tmp/demo.apk"},
+		{"apk", "inspect", "/tmp/demo.apk", "--json", "extra"},
+		{"apk", "inspect", "/tmp/demo.apk", "--serial", "emulator-5554"},
+		{"apk", "inspect", "/tmp/demo.apk", "--session", "demo"},
+		{"snapshot", "--json"},
+		{"apk", "inspect", "/tmp/demo.apk", "--xml"},
+	} {
+		if _, err := cli.Parse(argv); err == nil {
+			t.Fatalf("Parse(%q) must error", argv)
+		}
+	}
+}

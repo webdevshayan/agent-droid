@@ -36,15 +36,16 @@ const (
 	pinMinSDK      = 24
 	pinTargetSDK   = 37
 
-	pinPermissions   = 31
-	pinActivities    = 13
-	pinServices      = 10
-	pinReceivers     = 9
-	pinProviders     = 4
-	pinLaunchables   = 3
-	pinDexCount      = 3
-	pinABICount      = 4
-	pinSigningScheme = "v1"
+	pinPermissions     = 31
+	pinActivities      = 10 // real <activity> elements — aliases are counted separately
+	pinActivityAliases = 3
+	pinServices        = 10
+	pinReceivers       = 9
+	pinProviders       = 4
+	pinLaunchables     = 3
+	pinDexCount        = 3
+	pinABICount        = 4
+	pinSigningScheme   = "v1"
 
 	pinLaunchable = "org.fdroid.IconActivity"
 	pinPermission = "android.permission.INTERNET"
@@ -113,6 +114,9 @@ func TestInspectReportsTheOfficialFixture(t *testing.T) {
 		t.Errorf("components = %d/%d/%d/%d, want %d/%d/%d/%d",
 			len(info.Activities), len(info.Services), len(info.Receivers), len(info.Providers),
 			pinActivities, pinServices, pinReceivers, pinProviders)
+	}
+	if len(info.ActivityAliases) != pinActivityAliases {
+		t.Errorf("activity aliases = %d (%v), want %d", len(info.ActivityAliases), info.ActivityAliases, pinActivityAliases)
 	}
 	if len(info.Launchables) != pinLaunchables {
 		t.Errorf("launchables = %d entries, want %d (%v)", len(info.Launchables), pinLaunchables, info.Launchables)
@@ -209,12 +213,15 @@ func TestParseManifestRejectsCorruption(t *testing.T) {
 			binary.LittleEndian.PutUint32(b[8:], 0xFFFF_FFFF)
 			return b
 		}},
-		{"16 KiB mid-file bit flip", func(b []byte) []byte {
-			i := 16 * 1024
-			if i >= len(b) {
-				i = len(b) / 2
-			}
-			b[i] ^= 0xFF
+		{"mid-file structural bit flip (first chunk size)", func(b []byte) []byte {
+			// The first chunk after the top header starts at byte 8; its
+			// declared size is the u32 at +4. Blasting it makes the chunk
+			// claim space beyond the manifest — every bounded walk must
+			// reject that. Payload-content flips carry no AXML checksum;
+			// they are caught at the file layer (ZIP CRC) — see
+			// TestInspectRejectsPayloadCorruption.
+			hsz := int(binary.LittleEndian.Uint16(b[2:]))
+			b[hsz+6] ^= 0xFF
 			return b
 		}},
 	}

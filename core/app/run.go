@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"github.com/webdevshayan/agent-droid/core/apk"
 	"io"
 	"os"
 	"os/exec"
@@ -37,6 +38,26 @@ func Run(argv []string, stdout, stderr io.Writer, drv driver.Driver) int {
 	}
 
 	switch cmd.Verb {
+	case cli.VerbApk:
+		// Static inspection: no driver, no device, no session — the
+		// package reads the APK bytes and nothing else.
+		info, err := apk.Inspect(cmd.Path)
+		if err != nil {
+			fmt.Fprintln(stderr, err.Error())
+			return 1
+		}
+		if cmd.JSON {
+			raw, err := info.JSON()
+			if err != nil {
+				fmt.Fprintln(stderr, err.Error())
+				return 1
+			}
+			stdout.Write(append(raw, '\n'))
+		} else {
+			fmt.Fprint(stdout, info.Format())
+		}
+		return 0
+
 	case cli.VerbHelp:
 		fmt.Fprint(stdout, Usage)
 		return 0
