@@ -79,6 +79,19 @@ func TestXMLEscapesMetacharacters(t *testing.T) {
 	}
 }
 
+func TestXMLEscapesQuotesAndApostrophes(t *testing.T) {
+	// The remaining two specials: attribute-boundary characters an attacker
+	// can smuggle attribute text through.
+	n := &Node{Class: "android.widget.TextView", Text: `say "hi" 'bye'`, Bounds: Bounds{0, 0, 10, 10}}
+	raw, err := XML(n)
+	if err != nil {
+		t.Fatalf("XML: %v", err)
+	}
+	if !strings.Contains(string(raw), "&quot;hi&quot;") || !strings.Contains(string(raw), "&apos;bye&apos;") {
+		t.Fatalf("quotes not escaped:\n%s", raw)
+	}
+}
+
 func TestXMLRejectsBrokenTrees(t *testing.T) {
 	if _, err := XML(nil); err == nil {
 		t.Fatal("nil tree must be rejected")

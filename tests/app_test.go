@@ -6,7 +6,7 @@ package tests_test
 //  1. a scripted driver (records adb-level calls, asserts dispatch wiring
 //     and the graceful-failure contract: bad refs, missing files and bad
 //     text produce clear errors and documented exit codes, never panics)
-//  2. the REAL fake runtime — the full agent loop with no device at all:
+//  2. the REAL sim runtime — the full agent loop with no device at all:
 //     launch → snapshot → tap → type → snapshot → close.
 
 import (
@@ -346,7 +346,7 @@ func TestAppRuntimeErrorsAreExit1(t *testing.T) {
 
 func TestAppHelpVersion(t *testing.T) {
 	code, out, _ := runApp(t, []string{"--help"}, scripted())
-	if code != 0 || !strings.Contains(out, "Agent loop") || !strings.Contains(out, "--runtime fake") {
+	if code != 0 || !strings.Contains(out, "Agent loop") || !strings.Contains(out, "--runtime sim") {
 		t.Fatalf("help exit=%d out=%q", code, out)
 	}
 	code, out, _ = runApp(t, []string{"--version"}, nil)
@@ -372,14 +372,14 @@ func TestAppBackHome(t *testing.T) {
 	}
 }
 
-// --- The REAL fake runtime: the documented 30-second flow, no device. ---
+// --- The REAL sim runtime: the documented 30-second flow, no device. ---
 
-func fakeEnv(t *testing.T) {
+func simEnv(t *testing.T) {
 	t.Helper()
-	t.Setenv("AGENTDROID_FAKE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Setenv("AGENTDROID_SIM_STATE", filepath.Join(t.TempDir(), "state.json"))
 }
 
-// demoAPK writes a tiny placeholder APK. The fake runtime stats the path at
+// demoAPK writes a tiny placeholder APK. The sim runtime stats the path at
 // launch (the same accessibility rule the session runtimes enforce), so the
 // tests must hand it a file that really exists.
 func demoAPK(t *testing.T) string {
@@ -391,9 +391,9 @@ func demoAPK(t *testing.T) string {
 	return p
 }
 
-func TestFakeRuntimeAgentLoop(t *testing.T) {
-	fakeEnv(t)
-	fa := []string{"--runtime", "fake"}
+func TestSimRuntimeAgentLoop(t *testing.T) {
+	simEnv(t)
+	fa := []string{"--runtime", "sim"}
 
 	// launch → snapshot shows the main screen
 	apk := demoAPK(t)
@@ -437,14 +437,14 @@ func TestFakeRuntimeAgentLoop(t *testing.T) {
 		t.Fatal("close wrong")
 	}
 	code, _, errOut = runApp(t, append(fa, "snapshot"), nil)
-	if code != 1 || !strings.Contains(errOut, "no fake app running") {
+	if code != 1 || !strings.Contains(errOut, "no sim app running") {
 		t.Fatalf("snapshot after close exit=%d stderr=%q", code, errOut)
 	}
 }
 
-func TestFakeRuntimeValidation(t *testing.T) {
-	fakeEnv(t)
-	fa := []string{"--runtime", "fake"}
+func TestSimRuntimeValidation(t *testing.T) {
+	simEnv(t)
+	fa := []string{"--runtime", "sim"}
 
 	// launch a non-APK
 	if code, _, errOut := runApp(t, append(fa, "launch", "demo.exe"), nil); code != 1 || !strings.Contains(errOut, "does not look like an APK") {
@@ -452,54 +452,54 @@ func TestFakeRuntimeValidation(t *testing.T) {
 	}
 	// commands without a running session fail cleanly
 	for _, argv := range [][]string{
-		{"--runtime", "fake", "type", "hi"},
-		{"--runtime", "fake", "close"},
-		{"--runtime", "fake", "tap", "@e1"},
-		{"--runtime", "fake", "back"},
-		{"--runtime", "fake", "screenshot"},
+		{"--runtime", "sim", "type", "hi"},
+		{"--runtime", "sim", "close"},
+		{"--runtime", "sim", "tap", "@e1"},
+		{"--runtime", "sim", "back"},
+		{"--runtime", "sim", "screenshot"},
 	} {
-		if code, _, errOut := runApp(t, argv, nil); code != 1 || !strings.Contains(errOut, "no fake app running") {
+		if code, _, errOut := runApp(t, argv, nil); code != 1 || !strings.Contains(errOut, "no sim app running") {
 			t.Fatalf("argv=%q exit=%d stderr=%q", argv, code, errOut)
 		}
 	}
-	// devices is a usage error under fake (parser-level)
-	if code, _, errOut := runApp(t, []string{"--runtime", "fake", "devices"}, nil); code != 2 {
-		t.Fatalf("fake devices exit=%d stderr=%q", code, errOut)
+	// devices is a usage error under sim (parser-level)
+	if code, _, errOut := runApp(t, []string{"--runtime", "sim", "devices"}, nil); code != 2 {
+		t.Fatalf("sim devices exit=%d stderr=%q", code, errOut)
 	}
 }
 
-func TestFakeRuntimeTypeWithoutFocus(t *testing.T) {
-	fakeEnv(t)
-	fa := []string{"--runtime", "fake"}
+func TestSimRuntimeTypeWithoutFocus(t *testing.T) {
+	simEnv(t)
+	fa := []string{"--runtime", "sim"}
 	runApp(t, append(fa, "launch", demoAPK(t)), nil)
 	if code, _, errOut := runApp(t, append(fa, "type", "hi"), nil); code != 1 || !strings.Contains(errOut, "no focused text field") {
 		t.Fatalf("type without focus exit=%d stderr=%q", code, errOut)
 	}
 }
 
-func TestFakeRuntimeScreenshotPNG(t *testing.T) {
-	fakeEnv(t)
-	fa := []string{"--runtime", "fake"}
+func TestSimRuntimeScreenshotPNG(t *testing.T) {
+	simEnv(t)
+	fa := []string{"--runtime", "sim"}
 	runApp(t, append(fa, "launch", demoAPK(t)), nil)
 	code, raw, _ := runApp(t, append(fa, "screenshot"), nil)
 	if code != 0 || len(raw) < 8 || raw[0] != 0x89 || raw[1] != 'P' || raw[2] != 'N' || raw[3] != 'G' {
-		t.Fatalf("fake screenshot must be PNG on stdout, exit=%d len=%d", code, len(raw))
+		t.Fatalf("sim screenshot must be PNG on stdout, exit=%d len=%d", code, len(raw))
 	}
 	path := filepath.Join(t.TempDir(), "x.png")
 	if code, _, _ = runApp(t, append(fa, "screenshot", "--out", path), nil); code != 0 {
-		t.Fatal("fake screenshot --out failed")
+		t.Fatal("sim screenshot --out failed")
 	}
 	st, err := os.Stat(path)
 	if err != nil || st.Size() == 0 {
-		t.Fatalf("fake screenshot file missing: %v", err)
+		t.Fatalf("sim screenshot file missing: %v", err)
 	}
 }
 
-func TestFakeRuntimeDumpIsParseable(t *testing.T) {
-	// The fake driver must emit exactly the XML dialect the snapshot
+func TestSimRuntimeDumpIsParseable(t *testing.T) {
+	// The sim driver must emit exactly the XML dialect the snapshot
 	// parser consumes — that is the whole point of the common protocol.
-	fakeEnv(t)
-	f := driver.OpenFake()
+	simEnv(t)
+	f := driver.OpenSim()
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +509,7 @@ func TestFakeRuntimeDumpIsParseable(t *testing.T) {
 	}
 	els, err := snapshot.Parse(raw)
 	if err != nil || len(els) != 4 {
-		t.Fatalf("fake dump must parse into 4 elements, got %d, %v", len(els), err)
+		t.Fatalf("sim dump must parse into 4 elements, got %d, %v", len(els), err)
 	}
 	el, err := snapshot.Resolve(els, "@e3")
 	if err != nil || el.Text != "Sign in" {
@@ -517,17 +517,17 @@ func TestFakeRuntimeDumpIsParseable(t *testing.T) {
 	}
 }
 
-func TestFakeRuntimeSwipeHonestyNote(t *testing.T) {
-	// AGD-14: the fake ignores swipes; the CLI must say so on stderr
+func TestSimRuntimeSwipeHonestyNote(t *testing.T) {
+	// AGD-14: the sim ignores swipes; the CLI must say so on stderr
 	// instead of leaving a bare success line that implies movement.
-	fakeEnv(t)
-	fa := []string{"--runtime", "fake"}
+	simEnv(t)
+	fa := []string{"--runtime", "sim"}
 	runApp(t, append(fa, "launch", demoAPK(t)), nil)
 	code, out, errOut := runApp(t, append(fa, "swipe", "@e1", "@e3"), nil)
 	if code != 0 || !strings.Contains(out, "swiped @e1") {
 		t.Fatalf("swipe exit=%d out=%q", code, out)
 	}
-	if !strings.Contains(errOut, "ignored by the fake runtime") {
+	if !strings.Contains(errOut, "ignored by the sim runtime") {
 		t.Fatalf("swipe must print the honesty note on stderr, got %q", errOut)
 	}
 }

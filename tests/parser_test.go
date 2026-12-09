@@ -16,13 +16,13 @@ func TestParseHappyPaths(t *testing.T) {
 	}{
 		{"devices", []string{"devices"}, cli.Command{Verb: cli.VerbDevices, Runtime: cli.RuntimeAdb}},
 		{"snapshot", []string{"snapshot"}, cli.Command{Verb: cli.VerbSnapshot, Runtime: cli.RuntimeAdb}},
-		{"snapshot fake", []string{"--runtime", "fake", "snapshot"}, cli.Command{Verb: cli.VerbSnapshot, Runtime: cli.RuntimeFake}},
+		{"snapshot sim", []string{"--runtime", "sim", "snapshot"}, cli.Command{Verb: cli.VerbSnapshot, Runtime: cli.RuntimeSim}},
 		{"snapshot xml", []string{"snapshot", "--xml"}, cli.Command{Verb: cli.VerbSnapshot, Runtime: cli.RuntimeAdb, XML: true}},
 		{"launch", []string{"launch", "demo.apk"}, cli.Command{Verb: cli.VerbLaunch, Runtime: cli.RuntimeAdb, Path: "demo.apk"}},
-		{"launch fake", []string{"--runtime", "fake", "launch", "demo.apk"}, cli.Command{Verb: cli.VerbLaunch, Runtime: cli.RuntimeFake, Path: "demo.apk"}},
+		{"launch sim", []string{"--runtime", "sim", "launch", "demo.apk"}, cli.Command{Verb: cli.VerbLaunch, Runtime: cli.RuntimeSim, Path: "demo.apk"}},
 		{"install alias", []string{"install", "app.apk"}, cli.Command{Verb: cli.VerbInstall, Runtime: cli.RuntimeAdb, Path: "app.apk"}},
 		{"close", []string{"close"}, cli.Command{Verb: cli.VerbClose, Runtime: cli.RuntimeAdb}},
-		{"close fake", []string{"--runtime", "fake", "close"}, cli.Command{Verb: cli.VerbClose, Runtime: cli.RuntimeFake}},
+		{"close sim", []string{"--runtime", "sim", "close"}, cli.Command{Verb: cli.VerbClose, Runtime: cli.RuntimeSim}},
 		{"tap", []string{"tap", "@e1"}, cli.Command{Verb: cli.VerbTap, Runtime: cli.RuntimeAdb, Ref: "@e1"}},
 		{"tap big ref", []string{"tap", "@e123456789"}, cli.Command{Verb: cli.VerbTap, Runtime: cli.RuntimeAdb, Ref: "@e123456789"}},
 		{"type joins args", []string{"type", "hello", "world"}, cli.Command{Verb: cli.VerbType, Runtime: cli.RuntimeAdb, Text: "hello world"}},
@@ -67,9 +67,9 @@ func TestParseErrors(t *testing.T) {
 		{"close extra", []string{"close", "x"}, "close takes no arguments"},
 		{"runtime unknown", []string{"--runtime", "wine", "snapshot"}, "unknown runtime"},
 		{"runtime missing value", []string{"snapshot", "--runtime"}, "requires a value"},
-		{"runtime duplicate", []string{"--runtime", "adb", "--runtime", "fake", "snapshot"}, "duplicate"},
-		{"fake devices", []string{"--runtime", "fake", "devices"}, "devices applies to the adb runtime"},
-		{"fake serial", []string{"--runtime", "fake", "--serial", "x", "tap", "@e1"}, "--serial applies to the adb runtime"},
+		{"runtime duplicate", []string{"--runtime", "adb", "--runtime", "sim", "snapshot"}, "duplicate"},
+		{"sim devices", []string{"--runtime", "sim", "devices"}, "devices applies to the adb runtime"},
+		{"sim serial", []string{"--runtime", "sim", "--serial", "x", "tap", "@e1"}, "--serial applies to the adb runtime"},
 		{"tap missing ref", []string{"tap"}, "exactly one"},
 		{"tap extra arg", []string{"tap", "@e1", "x"}, "exactly one"},
 		{"tap zero ref", []string{"tap", "@e0"}, "invalid element ref"},
@@ -131,7 +131,7 @@ func TestParseHelpShortCircuits(t *testing.T) {
 		{"--help"},
 		{"tap", "--help"},
 		{"tap", "@e1", "--help", "--frobnicate"},
-		{"--runtime", "fake", "snapshot", "--help"},
+		{"--runtime", "sim", "snapshot", "--help"},
 	} {
 		cmd, err := cli.Parse(argv)
 		if err != nil {

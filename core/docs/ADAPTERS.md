@@ -32,18 +32,45 @@ same protocol on stdin/stdout for embedding or testing.
 error rather than pretending. Nothing in the orchestrator assumes data that is
 not there.
 
+**The no-adb runtime already delivers the full loop for ATL apps.** The
+in-process `--runtime no-adb` driver (`core/driver/noadb`) spawns the ATL
+launcher and consumes its **driver hook** — an NDJSON endpoint on an
+abstract Unix socket carrying the view tree, input events and PNG frames
+(contract: `core/driver/noadb/hook.go`; reference implementation:
+`core/driver/atlhook`, runnable via `core/cmd/hookpeer`). The upstream side
+is no longer hypothetical: **a working patch ships in
+`core/driver/noadb/atl/`** — it turns the ATL launcher into a driver-hook
+endpoint (new `--agentdroid-driver=<address>` flag, loopback-TCP Java hook
+plus an abstract-socket relay in the launcher). Build it with
+`core/driver/noadb/atl/setup_atl.sh` (userspace, no root), put
+`android-translation-layer` on PATH, and the no-adb runtime drives real APKs
+end to end; see `core/driver/noadb/atl/README.md`.
+
 ## What the ATL / WineDroid hooks need
 
 Both runtimes execute APKs as ordinary Linux processes (no emulator, no ADB,
 no container), so process management is already real. The two missing pieces
-are:
+are — and the no-adb driver hook defines their wire contract, so the
+upstream work is to speak that contract, not to invent one:
 
+0. **Hook authentication** — the hook is the automation surface of a running
+   app, so every connection must open with a first-line
+   `{"op":"hello","token":"..."}` handshake whose token the driver minted at
+   launch and handed the launcher through its **environment**
+   (`AGENTDROID_HOOK_TOKEN`, owner-readable on /proc — never argv, never a
+   shared file). A connection without a valid hello gets one
+   authentication-error reply and a closed socket; a launcher with no token
+   configured serves nobody (fail closed). The handshake itself stays silent
+   on the wire: the driver writes hello and op together and reads exactly
+   one reply per op. The Java endpoint also publishes its relay port file
+   0600. Any adapter that relays to a local endpoint (loopback TCP included)
+   must enforce the same handshake — unauthenticated loopback control of a
+   foreign user's running session is the failure mode this closes.
 1. **View tree dump** — the runtime must expose the app's view hierarchy in
    the `snapshot` response schema (classes, text, ids, bounds, flags).
-   * For ATL this is tractable upstream: ATL implements the Android view
-     system natively, so its launcher can walk the widget tree it already
-     owns and print it as JSON (a new `--agentdroid-driver` flag or an
-     environment switch is enough — the adapter picks it up and proxies).
+   * For ATL this is done: the shipped patch (`core/driver/noadb/atl/`)
+     makes the launcher serve the tree through the
+     `--agentdroid-driver=<address>` hook — the adapter only consumes it.
    * For WineDroid the equivalent hook is a small patch in its window
      management layer.
 2. **Framebuffer capture** — the runtime must return the current frame as PNG
@@ -59,8 +86,9 @@ protocol, refs, rendering and tests stay untouched.
 
 | Variable                  | Effect                                        |
 | ------------------------- | --------------------------------------------- |
-| `AGENTDROID_ATL_BIN`      | ATL launcher binary (default: `android-launcher` in PATH) |
+| `AGENTDROID_ATL_BIN`      | ATL launcher binary (default: `android-translation-layer` in PATH) |
 | `AGENTDROID_ATL_ARGS`     | Argument template for the launcher; `{apk}` is substituted (default: `{apk}`) |
+| `AGENTDROID_HOOK_TOKEN`   | The per-launch hook authentication token. The driver mints it at launch and sets it in the launcher's environment; adapters that run the hook by hand (manual smoke tests) must set it themselves — the hook serves nobody without it |
 | `AGENTDROID_WINEDROID_BIN`| WineDroid launcher binary (default: `winedroid` in PATH) |
 | `AGENTDROID_WINEDROID_ARGS`| Argument template (default: `{apk}`)         |
 
@@ -71,7 +99,7 @@ test suite to re-exec its own binary).
 
 The CLI drives sessions through `driver.RT` (`core/driver/rt.go`), a
 `driver.Driver` implementation over the session client — the same contract
-as the adb and fake drivers. `agentdroid launch --session` spawns the
+as the adb and sim drivers. `agentdroid launch --session` spawns the
 daemon and hands it the APK; `snapshot/tap/type/screenshot/close
 --session` attach through `RT`, whose `Dump` renders the view tree as
 uiautomator-style XML so `core/snapshot` stays the single ref pipeline.

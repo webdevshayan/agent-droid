@@ -1,6 +1,6 @@
 package driver
 
-// Internal tests for the fake state path and its advisory lock — these
+// Internal tests for the sim state path and its advisory lock — these
 // reach the unexported pieces the external tests cannot.
 
 import (
@@ -9,13 +9,13 @@ import (
 	"testing"
 )
 
-func TestFakeStatePathDefaultIsCacheDir(t *testing.T) {
+func TestSimStatePathDefaultIsCacheDir(t *testing.T) {
 	// AGD-16: the default state file lives under the user's cache dir, not
 	// at a fixed world-known temp path another user could pre-create.
-	t.Setenv("AGENTDROID_FAKE_STATE", "")
-	p := fakeStatePath()
-	if filepath.Base(p) != "fake-state.json" || filepath.Base(filepath.Dir(p)) != "agentdroid" {
-		t.Fatalf("default state path %q must be <cache>/agentdroid/fake-state.json", p)
+	t.Setenv("AGENTDROID_SIM_STATE", "")
+	p := simStatePath()
+	if filepath.Base(p) != "sim-state.json" || filepath.Base(filepath.Dir(p)) != "agentdroid" {
+		t.Fatalf("default state path %q must be <cache>/agentdroid/sim-state.json", p)
 	}
 	cache, err := os.UserCacheDir()
 	if err == nil && cache != "" {
@@ -25,15 +25,15 @@ func TestFakeStatePathDefaultIsCacheDir(t *testing.T) {
 	}
 	// The env override always wins.
 	custom := filepath.Join(t.TempDir(), "x.json")
-	t.Setenv("AGENTDROID_FAKE_STATE", custom)
-	if got := fakeStatePath(); got != custom {
+	t.Setenv("AGENTDROID_SIM_STATE", custom)
+	if got := simStatePath(); got != custom {
 		t.Fatalf("env override ignored: %q != %q", got, custom)
 	}
 }
 
 func TestStateLockRefcount(t *testing.T) {
 	// AGD-17: locks are per path, exclusive across processes, and
-	// reference-counted within one process so several Fakes on one path
+	// reference-counted within one process so several Sims on one path
 	// (what tests do) do not deadlock each other.
 	p := filepath.Join(t.TempDir(), "state.json")
 	l1 := acquireStateLock(p)
