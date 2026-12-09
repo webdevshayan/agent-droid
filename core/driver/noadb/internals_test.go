@@ -282,9 +282,11 @@ func TestAwaitHookReportsAnExitedLauncher(t *testing.T) {
 	}
 }
 
-// swallowHook accepts connections, reads the request line, and closes
-// without ever answering — the client must then see a clean EOF, not the
-// reset that closing before the read produces.
+// swallowHook accepts connections, consumes the hello handshake and the
+// request line (the real hook reads both before it would answer), and
+// closes without ever answering — the client must then see a clean EOF on
+// the response read, never a reset from a socket the double closed while
+// the client was still writing.
 func swallowHook(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("unix", HookAddrPrefix+"swallow")
@@ -298,14 +300,17 @@ func swallowHook(t *testing.T) net.Listener {
 			if err != nil {
 				return
 			}
-			_, _, _ = bufio.NewReader(conn).ReadLine()
+			buf := bufio.NewReader(conn)
+			_, _, _ = buf.ReadLine() // hello handshake — consumed, never answered
+			_, _, _ = buf.ReadLine() // the request line itself
 			conn.Close()
 		}
 	}()
 	return ln
 }
 
-// garbageHook accepts connections and answers one malformed line.
+// garbageHook accepts connections, consumes the hello handshake and the
+// request line, then answers the request with one malformed line.
 func garbageHook(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("unix", HookAddrPrefix+"garbage")
@@ -319,6 +324,9 @@ func garbageHook(t *testing.T) net.Listener {
 			if err != nil {
 				return
 			}
+			buf := bufio.NewReader(conn)
+			_, _, _ = buf.ReadLine() // hello handshake — consumed, never answered
+			_, _, _ = buf.ReadLine() // the request line itself
 			conn.Write([]byte("this is not json\n"))
 			conn.Close()
 		}

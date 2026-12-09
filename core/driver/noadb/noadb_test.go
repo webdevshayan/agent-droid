@@ -467,7 +467,10 @@ func TestCloseRemovesTheHookDir(t *testing.T) {
 }
 
 // cannedHook serves exactly one canned response per connection — the
-// stand-in for a runtime hook that misbehaves.
+// stand-in for a runtime hook that misbehaves. It speaks the hook wire
+// contract end to end: hello handshake, then the request line, then the
+// answer — so the client's request write can never land on a socket the
+// double already closed (the broken-pipe flake the race lane caught).
 func startCannedHook(t *testing.T, resp *noadb.HookResponse) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("unix", noadb.HookAddrPrefix+"canned-"+filepath.Base(t.Name()))
@@ -481,11 +484,9 @@ func startCannedHook(t *testing.T, resp *noadb.HookResponse) net.Listener {
 			if err != nil {
 				return
 			}
-			// Read the request line before answering: replying before the
-			// client has written would make the client's write land on a
-			// closed socket (RST → broken pipe) — a test artifact, not
-			// hook behavior.
-			_, _, _ = bufio.NewReader(conn).ReadLine()
+			buf := bufio.NewReader(conn)
+			_, _, _ = buf.ReadLine() // hello handshake — consumed, never answered
+			_, _, _ = buf.ReadLine() // the request line itself
 			line, _ := json.Marshal(resp)
 			_, _ = conn.Write(append(line, '\n'))
 			conn.Close()
