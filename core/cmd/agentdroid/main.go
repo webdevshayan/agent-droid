@@ -1,6 +1,6 @@
 // Command agentdroid gives AI agents hands on Android: snapshot screens as
 // @eN refs, tap/type/swipe by ref — on real devices via adb, or fully
-// self-contained with --runtime fake.
+// self-contained with --runtime sim.
 package main
 
 import (

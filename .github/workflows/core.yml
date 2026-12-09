@@ -47,19 +47,40 @@ jobs:
       # AGD-25: this smoke is wiring-only coverage — the "APK" is a synthetic
       # PK-header payload, not a real app, so the workflow says so instead of
       # implying a real install path is exercised.
-      - name: "Smoke run — in-process fake runtime (wiring-only: the APK is a synthetic PK-header payload, not a real app)"
+      - name: "Smoke run — in-process sim runtime (wiring-only: the APK is a synthetic PK-header payload, not a real app)"
         run: |
           set -e
           APK=/tmp/demo.apk && printf 'PK\x03\x04 demo payload' > "$APK"
-          /tmp/agentdroid --runtime fake launch "$APK"
-          /tmp/agentdroid --runtime fake snapshot | grep 'Sign in'
-          /tmp/agentdroid --runtime fake tap @e2
-          /tmp/agentdroid --runtime fake type 'demo@gmail.com'
-          /tmp/agentdroid --runtime fake tap @e3
-          /tmp/agentdroid --runtime fake snapshot | grep 'Welcome, demo@gmail.com'
-          /tmp/agentdroid --runtime fake screenshot > /tmp/shot.png
+          /tmp/agentdroid --runtime sim launch "$APK"
+          /tmp/agentdroid --runtime sim snapshot | grep 'Sign in'
+          /tmp/agentdroid --runtime sim tap @e2
+          /tmp/agentdroid --runtime sim type 'demo@gmail.com'
+          /tmp/agentdroid --runtime sim tap @e3
+          /tmp/agentdroid --runtime sim snapshot | grep 'Welcome, demo@gmail.com'
+          /tmp/agentdroid --runtime sim screenshot > /tmp/shot.png
           test "$(od -An -tx1 -N4 /tmp/shot.png | tr -d ' \n')" = "89504e47"
-          /tmp/agentdroid --runtime fake close
+          /tmp/agentdroid --runtime sim close
+
+      # The no-adb loop runs against the reference hook peer
+      # (core/cmd/hookpeer) standing in for an ATL launcher with its driver
+      # hook enabled — the same wire contract a hook-capable Android
+      # Translation Layer build serves. Same synthetic-PK honesty as above:
+      # the APK is a payload, not a real app.
+      - name: Smoke run — no-adb runtime via the reference hook peer (no adb, no emulator)
+        run: |
+          set -e
+          go build -o /tmp/hookpeer ./core/cmd/hookpeer
+          APK=/tmp/noadb.apk && printf 'PK\x03\x04 demo payload' > "$APK"
+          export AGENTDROID_NOADB_STATE=/tmp/noadb-state.json
+          export AGENTDROID_NOADB_BIN=/tmp/hookpeer AGENTDROID_NOADB_ARGS='{hook} {apk}'
+          /tmp/agentdroid --runtime no-adb launch "$APK"
+          /tmp/agentdroid --runtime no-adb snapshot | grep 'Sign in'
+          /tmp/agentdroid --runtime no-adb tap @e3
+          /tmp/agentdroid --runtime no-adb type 'no-adb@demo.dev'
+          /tmp/agentdroid --runtime no-adb snapshot | grep 'no-adb@demo.dev'
+          /tmp/agentdroid --runtime no-adb screenshot > /tmp/noadb-shot.png
+          test "$(od -An -tx1 -N4 /tmp/noadb-shot.png | tr -d ' \n')" = "89504e47"
+          /tmp/agentdroid --runtime no-adb close
 
       - name: Smoke run — runtime session daemon (zero-storage socket)
         run: |

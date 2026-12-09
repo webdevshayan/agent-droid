@@ -1,6 +1,6 @@
 package tests_test
 
-// The fake driver in isolation: the three-screen state machine, its
+// The sim driver in isolation: the three-screen state machine, its
 // persistence across processes, and the never-panic error contract.
 
 import (
@@ -13,12 +13,12 @@ import (
 	"github.com/webdevshayan/agent-droid/core/snapshot"
 )
 
-func TestFakeDriverStateMachine(t *testing.T) {
-	fakeEnv(t)
-	f := driver.OpenFake()
+func TestSimDriverStateMachine(t *testing.T) {
+	simEnv(t)
+	f := driver.OpenSim()
 
 	// Without a session, every method degrades to the same clean error.
-	if _, err := f.Dump(); err == nil || !strings.Contains(err.Error(), "no fake app running") {
+	if _, err := f.Dump(); err == nil || !strings.Contains(err.Error(), "no sim app running") {
 		t.Fatalf("Dump without session = %v", err)
 	}
 	if err := f.Tap(540, 260); err == nil {
@@ -58,9 +58,9 @@ func TestFakeDriverStateMachine(t *testing.T) {
 		t.Fatalf("Type append: %v", err)
 	}
 
-	// State persists across OpenFake — this is what makes the fake usable
+	// State persists across OpenSim — this is what makes the sim usable
 	// from separate CLI invocations.
-	f2 := driver.OpenFake()
+	f2 := driver.OpenSim()
 	raw, err := f2.Dump()
 	if err != nil {
 		t.Fatal(err)
@@ -134,11 +134,11 @@ func TestFakeDriverStateMachine(t *testing.T) {
 	}
 }
 
-func TestFakeDriverUnicodeType(t *testing.T) {
-	// Unlike the adb driver, the fake accepts Unicode — it does not pass
+func TestSimDriverUnicodeType(t *testing.T) {
+	// Unlike the adb driver, the sim accepts Unicode — it does not pass
 	// through a device shell.
-	fakeEnv(t)
-	f := driver.OpenFake()
+	simEnv(t)
+	f := driver.OpenSim()
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestFakeDriverUnicodeType(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.Type("héllo — 🤖"); err != nil {
-		t.Fatalf("fake Type must accept Unicode: %v", err)
+		t.Fatalf("sim Type must accept Unicode: %v", err)
 	}
 	raw, err := f.Dump()
 	if err != nil {
@@ -167,18 +167,18 @@ func TestFakeDriverUnicodeType(t *testing.T) {
 	}
 }
 
-func TestFakeDriverDevicesIsUnsupported(t *testing.T) {
-	f := driver.OpenFake()
+func TestSimDriverDevicesIsUnsupported(t *testing.T) {
+	f := driver.OpenSim()
 	if _, err := f.Devices(); err == nil || !strings.Contains(err.Error(), "adb runtime only") {
-		t.Fatalf("Devices under fake = %v", err)
+		t.Fatalf("Devices under sim = %v", err)
 	}
 }
 
-func TestFakeDriverStateFileEnvOverride(t *testing.T) {
-	// The AGENTDROID_FAKE_STATE override isolates sessions (used by CI and
+func TestSimDriverStateFileEnvOverride(t *testing.T) {
+	// The AGENTDROID_SIM_STATE override isolates sessions (used by CI and
 	// tests); the default lives in the OS temp dir.
-	fakeEnv(t)
-	f := driver.OpenFake()
+	simEnv(t)
+	f := driver.OpenSim()
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -186,18 +186,18 @@ func TestFakeDriverStateFileEnvOverride(t *testing.T) {
 		t.Fatalf("session under env path must load: %v", err)
 	}
 	// A fresh driver pointed at a different file sees no session.
-	t.Setenv("AGENTDROID_FAKE_STATE", filepath.Join(t.TempDir(), "other.json"))
-	fresh := driver.OpenFake()
+	t.Setenv("AGENTDROID_SIM_STATE", filepath.Join(t.TempDir(), "other.json"))
+	fresh := driver.OpenSim()
 	if _, err := fresh.Dump(); err == nil {
 		t.Fatal("fresh state path must not inherit the other session")
 	}
 }
 
-func TestFakeDriverXMLEscaping(t *testing.T) {
+func TestSimDriverXMLEscaping(t *testing.T) {
 	// Typed text is untrusted: XML metacharacters must be escaped in the
 	// dump and survive a parse round-trip verbatim.
-	fakeEnv(t)
-	f := driver.OpenFake()
+	simEnv(t)
+	f := driver.OpenSim()
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -230,9 +230,9 @@ func TestFakeDriverXMLEscaping(t *testing.T) {
 	}
 }
 
-func TestFakeDriverTypeLengthCap(t *testing.T) {
-	fakeEnv(t)
-	f := driver.OpenFake()
+func TestSimDriverTypeLengthCap(t *testing.T) {
+	simEnv(t)
+	f := driver.OpenSim()
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -240,15 +240,15 @@ func TestFakeDriverTypeLengthCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.Type(string(make([]byte, 4097))); err == nil {
-		t.Fatal("fake Type must honor the 4096-byte cap")
+		t.Fatal("sim Type must honor the 4096-byte cap")
 	}
 }
 
-func TestFakeDriverClearActuallyClears(t *testing.T) {
-	// AGD-01: `clear` is tap + MOVE_END + a DEL sweep; the fake must really
+func TestSimDriverClearActuallyClears(t *testing.T) {
+	// AGD-01: `clear` is tap + MOVE_END + a DEL sweep; the sim must really
 	// delete the field text instead of printing success over a no-op.
-	fakeEnv(t)
-	f := driver.OpenFake()
+	simEnv(t)
+	f := driver.OpenSim()
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestFakeDriverClearActuallyClears(t *testing.T) {
 	}
 }
 
-func TestFakeDriverSaveFailureSurfaces(t *testing.T) {
+func TestSimDriverSaveFailureSurfaces(t *testing.T) {
 	// AGD-02: a state file that cannot be written must fail the command
 	// with the state path named — launch must not exit successfully while
 	// persisting nothing. (save() creates missing parent directories, so
@@ -294,15 +294,15 @@ func TestFakeDriverSaveFailureSurfaces(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTDROID_FAKE_STATE", filepath.Join(blocker, "state.json"))
-	f := driver.OpenFake()
+	t.Setenv("AGENTDROID_SIM_STATE", filepath.Join(blocker, "state.json"))
+	f := driver.OpenSim()
 	err := f.Launch(demoAPK(t))
-	if err == nil || !strings.Contains(err.Error(), "fake state write failed") || !strings.Contains(err.Error(), "state.json") {
+	if err == nil || !strings.Contains(err.Error(), "sim state write failed") || !strings.Contains(err.Error(), "state.json") {
 		t.Fatalf("launch must surface the state-write failure with the path, got %v", err)
 	}
 	// Nothing was persisted: a fresh driver sees no session.
-	f2 := driver.OpenFake()
-	if _, err := f2.Dump(); err == nil || !strings.Contains(err.Error(), "no fake app running") {
+	f2 := driver.OpenSim()
+	if _, err := f2.Dump(); err == nil || !strings.Contains(err.Error(), "no sim app running") {
 		t.Fatalf("a failed launch must not leave a running session behind, dump err=%v", err)
 	}
 
@@ -312,7 +312,7 @@ func TestFakeDriverSaveFailureSurfaces(t *testing.T) {
 		t.Skip("running as root: chmod-based unwritable dir test would not bind")
 	}
 	blocked := t.TempDir()
-	t.Setenv("AGENTDROID_FAKE_STATE", filepath.Join(blocked, "state.json"))
+	t.Setenv("AGENTDROID_SIM_STATE", filepath.Join(blocked, "state.json"))
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -321,24 +321,24 @@ func TestFakeDriverSaveFailureSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
-	t.Setenv("AGENTDROID_FAKE_STATE", filepath.Join(ro, "state.json"))
-	if err := f.Tap(540, 260); err == nil || !strings.Contains(err.Error(), "fake state write failed") {
+	t.Setenv("AGENTDROID_SIM_STATE", filepath.Join(ro, "state.json"))
+	if err := f.Tap(540, 260); err == nil || !strings.Contains(err.Error(), "sim state write failed") {
 		t.Fatalf("tap must surface the state-write failure, got %v", err)
 	}
-	if err := f.Type("x"); err == nil || !strings.Contains(err.Error(), "fake state write failed") {
+	if err := f.Type("x"); err == nil || !strings.Contains(err.Error(), "sim state write failed") {
 		t.Fatalf("type must surface the state-write failure, got %v", err)
 	}
-	if err := f.Key(4); err == nil || !strings.Contains(err.Error(), "fake state write failed") {
+	if err := f.Key(4); err == nil || !strings.Contains(err.Error(), "sim state write failed") {
 		t.Fatalf("key must surface the state-write failure, got %v", err)
 	}
 }
 
-func TestFakeDriverControlCharsRoundTrip(t *testing.T) {
-	// AGD-24: control characters typed into the fake must survive the
+func TestSimDriverControlCharsRoundTrip(t *testing.T) {
+	// AGD-24: control characters typed into the sim must survive the
 	// dump→parse round trip as themselves, not as literal backslash
-	// escapes. (adb's input text still rejects them; this is fake-only.)
-	fakeEnv(t)
-	f := driver.OpenFake()
+	// escapes. (adb's input text still rejects them; this is sim-only.)
+	simEnv(t)
+	f := driver.OpenSim()
 	if err := f.Launch(demoAPK(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestFakeDriverControlCharsRoundTrip(t *testing.T) {
 	}
 	payload := "x\nnewline\ty\u007fend"
 	if err := f.Type(payload); err != nil {
-		t.Fatalf("fake Type must accept control characters: %v", err)
+		t.Fatalf("sim Type must accept control characters: %v", err)
 	}
 	raw, err := f.Dump()
 	if err != nil {

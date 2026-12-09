@@ -4,6 +4,7 @@ package app
 // adapter surfaces a clear error and stopDaemon really terminates.
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -60,8 +61,27 @@ func TestSessionLaunchAdapterDies(t *testing.T) {
 // the parser rejects unknown verbs first — which is exactly why it must be
 // tested directly.
 func TestDispatchUnknownVerbIsAnError(t *testing.T) {
-	err := dispatch(&driver.Fake{}, cli.Command{Verb: cli.Verb("frobnicate")}, io.Discard, io.Discard)
+	err := dispatch(&driver.Sim{}, cli.Command{Verb: cli.Verb("frobnicate")}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "unimplemented command") {
 		t.Fatalf("unknown verb must error, got %v", err)
+	}
+}
+
+func TestWithLogHint(t *testing.T) {
+	// The hint must attach only when there is a failure AND a log path —
+	// never wrap a nil error or point at a log that does not exist.
+	boom := errors.New("boom")
+	if got := withLogHint(nil, "/tmp/daemon.log"); got != nil {
+		t.Fatalf("withLogHint(nil, ...) = %v, want nil", got)
+	}
+	if got := withLogHint(boom, ""); got != boom {
+		t.Fatalf("withLogHint(err, \"\") = %v, want the error unchanged", got)
+	}
+	hinted := withLogHint(boom, "/tmp/daemon.log")
+	if !errors.Is(hinted, boom) {
+		t.Fatalf("withLogHint must wrap the original error, got %v", hinted)
+	}
+	if !strings.Contains(hinted.Error(), "daemon log: /tmp/daemon.log") {
+		t.Fatalf("hint missing the log path: %v", hinted)
 	}
 }

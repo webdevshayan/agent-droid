@@ -8,7 +8,7 @@ import (
 )
 
 // flockExclusive takes an exclusive advisory lock on the file. Supported on
-// every Unix; the sidecar lock file makes concurrent fake-state writers
+// every Unix; the sidecar lock file makes concurrent sim-state writers
 // serialize instead of last-write-winning.
 func flockExclusive(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
