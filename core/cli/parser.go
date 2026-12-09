@@ -36,16 +36,19 @@ const (
 	VerbApk        Verb = "apk"
 )
 
-// Runtime selectors for the --runtime flag. adb and fake run in-process —
-// fake is the three-screen demo app with JSON state. fake-login, atl and
-// winedroid are persistent session runtimes (spawned as daemons, attached
-// with --session); fake-login is the zero-storage simulated email/password
+// Runtime selectors for the --runtime flag. adb, sim and no-adb run
+// in-process — sim is the three-screen demo app with JSON state; no-adb
+// runs an APK through the Android Translation Layer as a plain Linux
+// process, no adb, no device, no emulator. fake-login, atl and winedroid
+// are persistent session runtimes (spawned as daemons, attached with
+// --session); fake-login is the zero-storage simulated email/password
 // login app the daemon serves — a DIFFERENT simulated app from the in-
-// process fake, with a different view tree and ref map, hence the distinct
+// process sim, with a different view tree and ref map, hence the distinct
 // name. `serve --backend` uses the same names — keep in sync with
 // internal/runtime.
 const (
-	RuntimeFake      = "fake"
+	RuntimeSim       = "sim"
+	RuntimeNoADB     = "no-adb"
 	RuntimeAdb       = "adb"
 	RuntimeFakeLogin = "fake-login"
 	RuntimeATL       = "atl"
@@ -70,7 +73,7 @@ const MaxSessionLen = 90
 // Command is the fully validated result of parsing one invocation.
 type Command struct {
 	Verb    Verb
-	Runtime string // "adb" (default), "fake" (in-process) or a session runtime
+	Runtime string // "adb" (default), "sim" (in-process) or a session runtime
 	Serial  string // adb -s selector; "" = first attached device
 
 	Ref    string // tap/clear target, swipe source
@@ -84,7 +87,7 @@ type Command struct {
 
 	// Session mode: zero-storage runtime daemons behind driver.RT.
 	Session    string // --session: attach to (or launch) a named daemon session
-	Backend    string // serve --backend: fake, atl or winedroid
+	Backend    string // serve --backend: sim, atl or winedroid
 	Stdio      bool   // serve --stdio: session protocol on stdin/stdout
 	RuntimeBin string // --runtime-bin: override the adapter binary
 }
@@ -162,10 +165,10 @@ func Parse(argv []string) (Command, error) {
 			}
 			i++
 			switch argv[i] {
-			case RuntimeAdb, RuntimeFake, RuntimeFakeLogin, RuntimeATL, RuntimeWineDroid:
+			case RuntimeAdb, RuntimeSim, RuntimeNoADB, RuntimeFakeLogin, RuntimeATL, RuntimeWineDroid:
 				c.Runtime, runtimeSet = argv[i], true
 			default:
-				return c, fmt.Errorf("unknown runtime %q; want adb, fake, fake-login, atl or winedroid", argv[i])
+				return c, fmt.Errorf("unknown runtime %q; want adb, sim, no-adb, fake-login, atl or winedroid", argv[i])
 			}
 		case arg == "--session":
 			if sessionSet {
@@ -432,13 +435,16 @@ func Parse(argv []string) (Command, error) {
 			switch c.Runtime {
 			case RuntimeFakeLogin, RuntimeATL, RuntimeWineDroid:
 			default:
-				if c.Runtime == RuntimeFake {
-					return c, errors.New("--runtime fake is the in-process demo app; launch --session needs --runtime fake-login, atl or winedroid")
+				if c.Runtime == RuntimeSim {
+					return c, errors.New("--runtime sim is the in-process demo app; launch --session needs --runtime fake-login, atl or winedroid")
+				}
+				if c.Runtime == RuntimeNoADB {
+					return c, errors.New("--runtime no-adb is an in-process runtime; launch --session needs --runtime fake-login, atl or winedroid")
 				}
 				return c, errors.New("launch --session requires --runtime fake-login, atl or winedroid")
 			}
 		case VerbSnapshot, VerbTap, VerbType, VerbScreenshot, VerbClose:
-			if c.Runtime == RuntimeAdb || c.Runtime == RuntimeFake {
+			if c.Runtime == RuntimeAdb || c.Runtime == RuntimeSim || c.Runtime == RuntimeNoADB {
 				return c, errors.New("--session talks to a runtime daemon; drop --runtime or pick fake-login, atl or winedroid")
 			}
 		}
@@ -447,7 +453,7 @@ func Parse(argv []string) (Command, error) {
 			return c, fmt.Errorf("%s runtimes are persistent sessions; add --session <name>", c.Runtime)
 		}
 	}
-	if serialSet && (sessionSet || c.Verb == VerbServe || c.Verb == VerbHelp || c.Verb == VerbVersion || c.Verb == VerbApk || c.Runtime == RuntimeFake || c.Runtime == RuntimeFakeLogin || c.Runtime == RuntimeATL || c.Runtime == RuntimeWineDroid) {
+	if serialSet && (sessionSet || c.Verb == VerbServe || c.Verb == VerbHelp || c.Verb == VerbVersion || c.Verb == VerbApk || c.Runtime == RuntimeSim || c.Runtime == RuntimeNoADB || c.Runtime == RuntimeFakeLogin || c.Runtime == RuntimeATL || c.Runtime == RuntimeWineDroid) {
 		return c, errors.New("flag --serial applies to the adb runtime only")
 	}
 	if sessionSet && c.Verb == VerbApk {

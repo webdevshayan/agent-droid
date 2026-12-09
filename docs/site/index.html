@@ -123,18 +123,18 @@
   <section class="hero">
     <p class="kicker">AI mobile testing CLI</p>
     <h1>Give your agent <span class="hl">hands</span> on Android.</h1>
-    <p class="sub">AgentDroid reads any screen as text refs — <code>@e1</code>, <code>@e2</code>, <code>@e3</code> — so an AI agent can <code>snapshot</code>, <code>tap @e3</code>, <code>type</code> and verify in plain text. No screenshots, no vision models, no pixel guessing — and with <code>--runtime fake</code> it runs against a simulated app with no device at all.</p>
+    <p class="sub">AgentDroid reads any screen as text refs — <code>@e1</code>, <code>@e2</code>, <code>@e3</code> — so an AI agent can <code>snapshot</code>, <code>tap @e3</code>, <code>type</code> and verify in plain text. No screenshots, no vision models, no pixel guessing — and with <code>--runtime sim</code> it runs against a simulated app with no device at all.</p>
 
     <div class="term">
       <div class="term-head"><i></i><i></i><i></i>&nbsp;the agent loop</div>
-      <pre><span class="p">$</span> agentdroid --runtime fake launch demo.apk
+      <pre><span class="p">$</span> agentdroid --runtime sim launch demo.apk
 launched demo.apk
-<span class="p">$</span> agentdroid --runtime fake snapshot
+<span class="p">$</span> agentdroid --runtime sim snapshot
 @e3  android.widget.Button  text="Sign in"  clickable  bounds=[340,400][740,520]  center=(540,460)
 <span class="c"># the agent decides: tap the button</span>
-<span class="p">$</span> agentdroid --runtime fake tap @e3
+<span class="p">$</span> agentdroid --runtime sim tap @e3
 tapped @e3 at (540,460)
-<span class="p">$</span> agentdroid --runtime fake snapshot
+<span class="p">$</span> agentdroid --runtime sim snapshot
 @e1  android.widget.TextView  text="Welcome, demo@gmail.com"  …</pre>
     </div>
 

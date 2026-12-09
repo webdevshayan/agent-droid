@@ -1,5 +1,5 @@
 // Package driver defines the runtime-adapter contract and ships the two
-// built-in drivers: adb (real devices) and fake (an in-process simulated
+// built-in drivers: adb (real devices) and sim (an in-process simulated
 // app that needs no device, no adb and no emulator).
 //
 // A driver is everything behind the CLI: launch/close an app, dump the
@@ -16,10 +16,10 @@ import (
 // against malformed input (coordinate and text validation happen inside)
 // and degrade to clear errors when their runtime is unavailable.
 type Driver interface {
-	// Launch installs/starts the APK (adb: `install -r`; fake: session start).
+	// Launch installs/starts the APK (adb: `install -r`; sim: session start).
 	Launch(apk string) error
 	// Close ends the session (adb: HOME key — the app stays installed,
-	// backgrounded; fake: terminates the simulated app).
+	// backgrounded; sim: terminates the simulated app).
 	Close() error
 	// Devices lists attached devices (adb only).
 	Devices() (string, error)
@@ -28,7 +28,7 @@ type Driver interface {
 	// Tap taps screen coordinates.
 	Tap(x, y int) error
 	// Type sends text to the focused element. The adb driver enforces the
-	// shell-safe charset allowlist; the fake driver accepts Unicode.
+	// shell-safe charset allowlist; the sim driver accepts Unicode.
 	Type(text string) error
 	// Swipe drags from (x1,y1) to (x2,y2) over durationMs.
 	Swipe(x1, y1, x2, y2, durationMs int) error

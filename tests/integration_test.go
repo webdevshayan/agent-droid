@@ -2,7 +2,7 @@ package tests_test
 
 // End-to-end session flow (ported from the standalone CLI): every command
 // is a fresh process — this test binary re-entering app.Run via TestMain —
-// and the adapter daemon is a separate process serving the fake runtime
+// and the adapter daemon is a separate process serving the sim runtime
 // over its abstract unix socket. No files, no device, no emulator: exactly
 // the contract a real ATL/WineDroid adapter must satisfy.
 
@@ -16,12 +16,25 @@ import (
 	"time"
 
 	"github.com/webdevshayan/agent-droid/core/app"
+	"github.com/webdevshayan/agent-droid/core/driver/atlhook"
 )
 
-// TestMain doubles as the agentdroid entry point: child processes re-exec
-// this binary with AGENTDROID_TEST_APP=1 and argv passed straight to
-// app.Run — byte-for-byte the code path `go install` builds.
+// TestMain doubles as the agentdroid entry point AND the no-adb runtime
+// launcher: child processes re-exec this binary with AGENTDROID_TEST_APP=1
+// and argv passed straight to app.Run — byte-for-byte the code path
+// `go install` builds. With AGENTDROID_NOADB_TEST_PEER=1 and a driver-hook
+// address as the first argument it starts as the reference ATL hook peer
+// instead, standing in for a launcher with its driver hook enabled. The
+// argument shape is what disambiguates the two: the no-adb driver spawns
+// its launcher with the hook address as argv[1]; no CLI verb looks like
+// that. Addresses come in every shape atlhook.IsHookAddr accepts — the
+// "@name" abstract form and the bare filesystem socket the driver's
+// per-launch hook dir expands {hook} to.
 func TestMain(m *testing.M) {
+	if os.Getenv("AGENTDROID_NOADB_TEST_PEER") == "1" && len(os.Args) > 1 &&
+		atlhook.IsHookAddr(os.Args[1]) {
+		os.Exit(atlhook.Main(os.Args[1:]))
+	}
 	if os.Getenv("AGENTDROID_TEST_APP") == "1" {
 		os.Exit(app.Run(os.Args[1:], os.Stdout, os.Stderr, nil))
 	}
@@ -62,7 +75,7 @@ func newSessionName(t *testing.T) string {
 func makeSessionApk(t *testing.T) string {
 	t.Helper()
 	p := t.TempDir() + "/demo.apk"
-	if err := os.WriteFile(p, []byte("PK\x03\x04 fake apk payload"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte("PK\x03\x04 sim apk payload"), 0o644); err != nil {
 		t.Fatalf("write apk: %v", err)
 	}
 	return p
@@ -88,7 +101,7 @@ func TestSessionLaunchSnapshotTapTypeScreenshotClose(t *testing.T) {
 		t.Fatalf("duplicate launch: code=%d stderr=%q", code, stderr)
 	}
 
-	// snapshot: six bounded nodes of the fake login screen, refs assigned
+	// snapshot: six bounded nodes of the sim login screen, refs assigned
 	// by the shared snapshot pipeline (@e1 root … @e6 sign-in button).
 	stdout, _, code = runAppCLI(t, "snapshot", "--session", session)
 	if code != 0 {

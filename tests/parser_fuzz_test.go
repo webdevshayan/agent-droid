@@ -21,7 +21,7 @@ func FuzzParseArgs(f *testing.F) {
 		{"type", "--", "--looks-like-flag", ""},
 		{"swipe", "0", "0", "1080"},
 		{"swipe", "@e1", "@e2", ""},
-		{"--runtime", "fake", "snapshot", "--xml"},
+		{"--runtime", "sim", "snapshot", "--xml"},
 		{"--runtime", "bogus", "snapshot", ""},
 		{"launch", "demo.apk", "", ""},
 		{"launch", "", "", ""},
@@ -54,7 +54,7 @@ func FuzzParseArgs(f *testing.F) {
 		default:
 			t.Fatalf("Parse(%q) returned unknown verb %q", args, cmd.Verb)
 		}
-		if cmd.Runtime != cli.RuntimeAdb && cmd.Runtime != cli.RuntimeFake {
+		if cmd.Runtime != cli.RuntimeAdb && cmd.Runtime != cli.RuntimeSim {
 			t.Fatalf("Parse(%q) returned unknown runtime %q", args, cmd.Runtime)
 		}
 		if cmd.Verb == cli.VerbType {
@@ -85,8 +85,8 @@ func FuzzParseArgs(f *testing.F) {
 				}
 			}
 		}
-		if cmd.Verb == cli.VerbDevices && cmd.Runtime == cli.RuntimeFake {
-			t.Fatal("devices must be rejected under the fake runtime")
+		if cmd.Verb == cli.VerbDevices && cmd.Runtime == cli.RuntimeSim {
+			t.Fatal("devices must be rejected under the sim runtime")
 		}
 	})
 }
