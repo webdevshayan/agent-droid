@@ -132,7 +132,6 @@ func TestWineDroidStateIsIndependentOfNoADB(t *testing.T) {
 		"AGENTDROID_NOADB_STATE=" + noadbState,
 		"AGENTDROID_WINEDROID_BIN=definitely-not-a-real-winedroid-4e7b",
 	}
-	apk := makeSessionApk(t)
 	_, stderr, code := runAppCLIWithEnv(t, env, "--runtime", "winedroid", "snapshot")
 	if code != 1 {
 		t.Fatalf("snapshot exit = %d, want 1 (a no-adb state file is not a winedroid session)", code)
@@ -158,7 +157,6 @@ func TestWineDroidParserGuards(t *testing.T) {
 	}{
 		{"devices", []string{"--runtime", "winedroid", "devices"}, "adb runtime only"},
 		{"serial", []string{"--runtime", "winedroid", "--serial", "x", "snapshot"}, "--serial"},
-		{"session attach", []string{"--runtime", "winedroid", "snapshot", "--session", "s1"}, "runtime daemon"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := cli.Parse(tc.args)
@@ -166,6 +164,14 @@ func TestWineDroidParserGuards(t *testing.T) {
 				t.Fatalf("Parse(%v) = %v, want %q", tc.args, err, tc.want)
 			}
 		})
+	}
+
+	// Session attach parses like the other session runtimes: the parser
+	// points adb/sim/no-adb users at the daemon ("drop --runtime or pick
+	// fake-login, atl or winedroid") and winedroid is one of those.
+	c, err = cli.Parse([]string{"--runtime", "winedroid", "snapshot", "--session", "s1"})
+	if err != nil || c.Session != "s1" {
+		t.Fatalf("session attach parse = %+v, %v", c, err)
 	}
 
 	// launch --session stays available: it drives the session-backend path

@@ -28,6 +28,7 @@ import (
 // Zero storage beyond the state file: the session lives in the launcher
 // process and its kernel-only socket, exactly like the session runtimes.
 type ATL struct {
+	cfg    Config // the runtime identity this instance runs as
 	lock   *stateLock
 	state  noadbState   // valid once a session exists
 	live   bool         // this process launched the app (owns the child handle)
@@ -40,11 +41,29 @@ type ATL struct {
 var _ driver.Driver = (*ATL)(nil)
 
 // Open loads the persisted session (if any) and takes the state lock for
-// this process's lifetime, mirroring the sim driver's constructor.
+// this process's lifetime, mirroring the sim driver's constructor. The
+// identity is the package default: the Android Translation Layer.
 func Open() *ATL {
-	p := statePath()
-	r := &ATL{lock: acquireStateLock(p)}
-	if s, ok := loadState(); ok {
+	return openWith(atlConfig())
+}
+
+// OpenWith returns the shared no-adb engine running as the given runtime
+// identity — the extension point other hook-driven launchers plug into (the
+// first is WineDroid, core/driver/winedroid). A Config that would misbehave
+// (empty identity fields, no missing-runtime error) is rejected here,
+// before it can leak into agent-facing strings.
+func OpenWith(cfg Config) (driver.Driver, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	return openWith(cfg), nil
+}
+
+// openWith is the unvalidated constructor; Open and OpenWith funnel here.
+func openWith(cfg Config) *ATL {
+	p := cfg.statePath()
+	r := &ATL{cfg: cfg, lock: acquireStateLock(p)}
+	if s, ok := cfg.loadState(); ok {
 		r.state = s
 	}
 	return r
@@ -57,7 +76,8 @@ func Open() *ATL {
 func (r *ATL) session(op string) (noadbState, error) {
 	if r.closed || r.state.PID <= 0 || !pidAlive(r.state.PID) {
 		return noadbState{}, fmt.Errorf(
-			"%s: no no-adb app running; run `agentdroid --runtime no-adb launch demo.apk` first", op)
+			"%s: no %s app running; run `agentdroid --runtime %s launch demo.apk` first",
+			op, r.cfg.RuntimeName, r.cfg.RuntimeName)
 	}
 	return r.state, nil
 }
@@ -106,18 +126,19 @@ func (r *ATL) Launch(apk string) error {
 	if _, err := os.Stat(apk); err != nil {
 		return fmt.Errorf("launch: apk not accessible: %w", err)
 	}
-	cfg, err := resolveLauncher()
+	lcmd, err := r.cfg.resolveLauncher()
 	if err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
-	if !cfg.launcherAvailable() {
-		return fmt.Errorf("launch: %w", ErrATLMissing)
+	if !lcmd.available() {
+		return fmt.Errorf("launch: %w", r.cfg.ErrMissing)
 	}
 	// Re-check under the lock: two concurrent launches must not leak one
 	// runtime; the loser reports the winner instead of racing the state
 	// file. (Best-effort, like every advisory lock.)
-	if s, ok := loadState(); ok && pidAlive(s.PID) {
-		return fmt.Errorf("launch: a no-adb app is already running (pid %d); run `agentdroid --runtime no-adb close` first", s.PID)
+	if s, ok := r.cfg.loadState(); ok && pidAlive(s.PID) {
+		return fmt.Errorf("launch: a %s app is already running (pid %d); run `agentdroid --runtime %s close` first",
+			r.cfg.RuntimeName, s.PID, r.cfg.RuntimeName)
 	}
 
 	// A filesystem socket, not the abstract namespace: the abstract bind
@@ -130,7 +151,7 @@ func (r *ATL) Launch(apk string) error {
 	if hookID == "" {
 		return errors.New("launch: crypto/rand unavailable for the hook address")
 	}
-	hookDir := filepath.Join(os.TempDir(), "agentdroid-noadb-"+hookID)
+	hookDir := filepath.Join(os.TempDir(), r.cfg.HookDirPrefix+hookID)
 	if err := os.MkdirAll(hookDir, 0o700); err != nil {
 		return fmt.Errorf("launch: create hook socket dir: %w", err)
 	}
@@ -144,8 +165,8 @@ func (r *ATL) Launch(apk string) error {
 		return errors.New("launch: crypto/rand unavailable for the hook token")
 	}
 	hook := filepath.Join(hookDir, "hook.sock")
-	args := cfg.substituteArgs(apk, hook)
-	cmd := exec.Command(cfg.bin, args...)
+	args := lcmd.substituteArgs(apk, hook)
+	cmd := exec.Command(lcmd.bin, args...)
 	// The hook's screenshot op execs ImageMagick's `import` from the
 	// launcher's inherited PATH; sandboxes and minimal hosts often lack it
 	// there while the CLI can still see it (e.g. a sysroot prepended to the
@@ -161,7 +182,7 @@ func (r *ATL) Launch(apk string) error {
 	// caller's pipes keeps every pipeline open for as long as the app runs
 	// (the session launcher hit the same trap). A dedicated 0600 log file
 	// keeps the diagnostics reachable and frees the pipes.
-	logf, lerr := os.CreateTemp("", "agentdroid-noadb-*.log")
+	logf, lerr := os.CreateTemp("", r.cfg.LogPrefix+"-*.log")
 	if lerr != nil {
 		return fmt.Errorf("launch: create runtime log: %w", lerr)
 	}
@@ -170,7 +191,7 @@ func (r *ATL) Launch(apk string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		logf.Close()
-		return fmt.Errorf("launch: start %s: %w", cfg.bin, err)
+		return fmt.Errorf("launch: start %s: %w", lcmd.bin, err)
 	}
 	logf.Close() // the child owns its descriptor from here on
 	exited := make(chan error, 1)
@@ -183,7 +204,7 @@ func (r *ATL) Launch(apk string) error {
 	}
 
 	st := noadbState{Version: stateVersion, PID: cmd.Process.Pid, Hook: hook, APK: apk, LogPath: logPath, HookDir: hookDir, Token: token}
-	if err := saveState(st); err != nil {
+	if err := r.cfg.saveState(st); err != nil {
 		stopChild(cmd, exited)
 		os.RemoveAll(hookDir)
 		return fmt.Errorf("launch: %w", err)
@@ -297,7 +318,7 @@ func (r *ATL) Close() error {
 	// PID was reused, or the entry is stale. Sending its process group our
 	// signals would hit an innocent process, so the kill is skipped and
 	// only the (already dead) session is cleared below.
-	if err := removeState(); err != nil {
+	if err := r.cfg.removeState(); err != nil {
 		return err
 	}
 	// The per-launch socket directory is driver-created and user-only; a
