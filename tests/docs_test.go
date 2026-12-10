@@ -75,12 +75,13 @@ func TestReadmeQuickstartAnchorsRuntimes(t *testing.T) {
 	if anchor < 0 {
 		t.Fatal("README.md: 30-second quickstart section not found")
 	}
-	next := strings.Index(md[anchor:], "## ")
-	quickstart := md[anchor:]
-	if next >= 0 {
-		quickstart = md[anchor : anchor+next]
+	// Skip past the section heading itself, then cut at the next heading.
+	lineEnd := strings.Index(md[anchor:], "\n")
+	section := md[anchor+lineEnd:]
+	if next := strings.Index(section, "\n## "); next >= 0 {
+		section = section[:next]
 	}
-	if !strings.Contains(quickstart, "docs/site/frag-runtimes.html") {
+	if !strings.Contains(section, "docs/site/frag-runtimes.html") {
 		t.Error("README.md quickstart: no anchor to the runtimes guide")
 	}
 }

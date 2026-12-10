@@ -65,7 +65,9 @@ agentdroid tap @e3
 See [`core/README.md`](core/README.md) for the full command reference, the
 agent loop and the security model, and
 [`core/docs/DRIVER_PROTOCOL.md`](core/docs/DRIVER_PROTOCOL.md) for the runtime
-adapter protocol.
+adapter protocol. Not sure which runtime fits your target? The
+[runtimes guide](docs/site/frag-runtimes.html) compares sim, no-adb, adb and
+driver-protocol runtimes (WineDroid) by what they prove.
 
 ## How an AI agent uses it
 
