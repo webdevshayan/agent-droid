@@ -334,6 +334,80 @@ func TestCallHookReportsAConnectionClosedWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// resetHook reads the hello, waits for the request line to ARRIVE at the
+// kernel (MSG_PEEK — nothing consumed), and then closes the socket with that
+// request still unread. Closing a unix socket that holds unread peer data is
+// what produces ECONNRESET on the client — the exact error the CI race-short
+// lane surfaced under scheduler timing. MSG_PEEK makes it deterministic: the
+// request always sits unread in the receive queue before the close, so the
+// reset always lands on the client, whether the kernel surfaces it on the
+// request write or the response read. The contract under test: a connection
+// that dies mid-handshake with no answer is one protocol event regardless of
+// the kernel error class (reset vs graceful EOF) — it must report the
+// silent-close error, not leak the raw syscall.
+func resetHook(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("unix", HookAddrPrefix+"reset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			readOneLine(conn)    // the hello — byte-wise, never touches the request bytes
+			peekForRequest(conn) // wait for the request at the kernel, unread
+			conn.Close()         // close with unread peer data → ECONNRESET to the client
+		}
+	}()
+	return ln
+}
+
+// readOneLine consumes exactly one '\n'-terminated line with 1-byte reads so
+// the bufio layer cannot swallow the request line that follows (a buffered
+// read would drain it into userspace and the close would degrade to a
+// graceful EOF instead of the reset under test).
+func readOneLine(conn net.Conn) {
+	var buf [1]byte
+	for {
+		if _, err := conn.Read(buf[:]); err != nil || buf[0] == '\n' {
+			return
+		}
+	}
+}
+
+// peekForRequest blocks until at least one byte of the request line has
+// arrived in the kernel receive queue and returns with that byte still
+// unread (MSG_PEEK does not consume).
+func peekForRequest(conn net.Conn) {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return
+	}
+	rc, err := uc.SyscallConn()
+	if err != nil {
+		return
+	}
+	_ = rc.Read(func(fd uintptr) bool {
+		var one [1]byte
+		n, _, err := syscall.Recvfrom(int(fd), one[:], syscall.MSG_PEEK)
+		return err == nil && n > 0
+	})
+}
+
+func TestCallHookTreatsAForcibleResetAsASilentClose(t *testing.T) {
+	ln := resetHook(t)
+	for i := 0; i < 20; i++ {
+		_, err := callHook(ln.Addr().String(), "some-token", HookRequest{Op: HookOpSnapshot}, 3*time.Second)
+		if err == nil || !strings.Contains(err.Error(), "closed the connection before answering") {
+			t.Fatalf("callHook (iteration %d) = %v, want the silent-close error regardless of whether the RST lands on the write or the read", i, err)
+		}
+	}
+}
+
 func TestCallHookReportsMalformedResponses(t *testing.T) {
 	ln := garbageHook(t)
 	_, err := callHook(ln.Addr().String(), "some-token", HookRequest{Op: HookOpSnapshot}, 3*time.Second)
