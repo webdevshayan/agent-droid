@@ -305,7 +305,14 @@ func swallowHook(t *testing.T) net.Listener {
 	return ln
 }
 
-// garbageHook accepts connections and answers one malformed line.
+// garbageHook accepts connections, consumes the handshake, and answers one
+// malformed line before closing gracefully. The handshake reads matter: a
+// close with unread peer data in the receive queue sends the unix reset,
+// which flushes the garbage line before the client can read it — the client
+// would then see the silent-close class instead of the decode failure this
+// test pins. A hook that answered garbage and closed with a drained receive
+// queue delivers the line cleanly and the client reports the decode failure;
+// the reset variant is resetHook's contract.
 func garbageHook(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("unix", HookAddrPrefix+"garbage")
@@ -319,6 +326,8 @@ func garbageHook(t *testing.T) net.Listener {
 			if err != nil {
 				return
 			}
+			readOneLine(conn) // hello
+			readOneLine(conn) // request — drain the receive queue
 			conn.Write([]byte("this is not json\n"))
 			conn.Close()
 		}
