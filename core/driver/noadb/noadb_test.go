@@ -426,7 +426,14 @@ func TestCloseRemovesTheHookDir(t *testing.T) {
 			if err != nil {
 				return
 			}
-			_, _, _ = bufio.NewReader(conn).ReadLine()
+			// Drain the handshake (hello AND request) before answering:
+			// closing a unix socket that still holds unread peer data sends
+			// the reset, which can flush the response line before the client
+			// reads it - the client would report a dropped connection
+			// instead of the ok response this fixture exists to deliver.
+			r := bufio.NewReader(conn)
+			_, _, _ = r.ReadLine()
+			_, _, _ = r.ReadLine()
 			_, _ = conn.Write([]byte("{\"ok\":true}\n"))
 			conn.Close()
 		}
@@ -481,11 +488,14 @@ func startCannedHook(t *testing.T, resp *noadb.HookResponse) net.Listener {
 			if err != nil {
 				return
 			}
-			// Read the request line before answering: replying before the
-			// client has written would make the client's write land on a
-			// closed socket (RST → broken pipe) — a test artifact, not
-			// hook behavior.
-			_, _, _ = bufio.NewReader(conn).ReadLine()
+			// Drain the handshake (hello AND request) before answering:
+			// replying before the client has written would make the client's
+			// write land on a closed socket, and closing with the request
+			// unread would reset-flush the response - both test artifacts,
+			// not hook behavior.
+			r := bufio.NewReader(conn)
+			_, _, _ = r.ReadLine()
+			_, _, _ = r.ReadLine()
 			line, _ := json.Marshal(resp)
 			_, _ = conn.Write(append(line, '\n'))
 			conn.Close()
