@@ -116,8 +116,20 @@ func (r *ATL) Launch(apk string) error {
 	// Re-check under the lock: two concurrent launches must not leak one
 	// runtime; the loser reports the winner instead of racing the state
 	// file. (Best-effort, like every advisory lock.)
-	if s, ok := loadState(); ok && pidAlive(s.PID) {
-		return fmt.Errorf("launch: a no-adb app is already running (pid %d); run `agentdroid --runtime no-adb close` first", s.PID)
+	if s, ok := loadState(); ok {
+		if pidAlive(s.PID) {
+			return fmt.Errorf("launch: a no-adb app is already running (pid %d); run `agentdroid --runtime no-adb close` first", s.PID)
+		}
+		// The recorded launcher is dead: reclaim what the crash left behind.
+		// The new session replaces the state file below, which would leave
+		// the dead session's per-launch socket dir and log unreachable —
+		// one leak pair per crash. Recovery reclaims them instead.
+		if s.HookDir != "" {
+			_ = os.RemoveAll(s.HookDir)
+		}
+		if s.LogPath != "" {
+			_ = os.Remove(s.LogPath)
+		}
 	}
 
 	// A filesystem socket, not the abstract namespace: the abstract bind
@@ -277,10 +289,14 @@ func stopAttached(pid int) {
 // Close ends the session: a graceful close over the hook (best effort —
 // a hook that already died must not block the shutdown), then termination
 // of the runtime process group, then state file removal.
+//
+// A session whose launcher already died stays closable: recovery reclaims
+// what the crash left behind (state file, per-launch socket dir, launcher
+// log) instead of wedging the operator on a session that cannot answer.
 func (r *ATL) Close() error {
 	s, err := r.session("close")
 	if err != nil {
-		return err
+		return r.recoverStaleState(err)
 	}
 	// A graceful close over the hook is best effort: a dead hook or an
 	// unhappy reply both fall through to the process-group kill, which is
@@ -308,6 +324,36 @@ func (r *ATL) Close() error {
 	// The launcher's log served its purpose with the session gone; every
 	// launch→close cycle used to leak one 0600 file in the OS temp dir.
 	// Failed launches keep theirs — the launch error references the path.
+	if s.LogPath != "" {
+		_ = os.Remove(s.LogPath)
+	}
+	r.closed = true
+	r.state = noadbState{}
+	r.lock.release()
+	r.lock = nil
+	return nil
+}
+
+// recoverStaleState reclaims a dead session's artifacts when the state file
+// still records one; a genuinely absent session keeps the honest no-session
+// error. Nothing is ever signalled here: the caller only arrives when
+// liveness already read dead, and a live-but-foreign PID is handled by the
+// verifyRuntimePID branch above, not by recovery.
+func (r *ATL) recoverStaleState(reason error) error {
+	if r.closed {
+		// This instance already ended its session and owns nothing; today's
+		// state file (if any) belongs to a newer session launched after the
+		// lock was released, and is not ours to reclaim.
+		return reason
+	}
+	s, ok := loadState()
+	if !ok {
+		return reason
+	}
+	_ = removeState()
+	if s.HookDir != "" {
+		_ = os.RemoveAll(s.HookDir)
+	}
 	if s.LogPath != "" {
 		_ = os.Remove(s.LogPath)
 	}

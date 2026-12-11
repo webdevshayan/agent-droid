@@ -10,7 +10,10 @@ package tests_test
 // one 0700 socket dir plus one 0600 log per crash.
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -180,4 +183,107 @@ func TestATLLaunchOverCrashedSessionReclaimsArtifacts(t *testing.T) {
 	}
 	artifactGone(t, "state file", statePath)
 	artifactGone(t, "relaunched session's socket dir", fresh.HookDir)
+}
+
+// TestATLSessionKeepsAliveAcrossInvocations pins the keep-alive contract:
+// one launch, then the whole drive loop through fresh agentdroid processes.
+// Session identity (PID, hook socket, per-launch dir) must survive every
+// invocation, input state must cross process boundaries, and the artifacts
+// must all go at close.
+func TestATLSessionKeepsAliveAcrossInvocations(t *testing.T) {
+	env, statePath := atlEnv(t)
+	apk := makeSessionApk(t)
+
+	launchATL(t, env, apk)
+	st := readAtlState(t, statePath)
+	if st.PID <= 0 || st.HookDir == "" || st.LogPath == "" {
+		t.Fatalf("state after launch = %+v", st)
+	}
+	sameSession := func(where string) {
+		t.Helper()
+		now := readAtlState(t, statePath)
+		if now.PID != st.PID || now.Hook != st.Hook || now.HookDir != st.HookDir {
+			t.Fatalf("%s: session identity drifted: %+v != %+v", where, now, st)
+		}
+		if _, err := os.Stat(st.HookDir); err != nil {
+			t.Fatalf("%s: per-launch dir must still exist mid-session: %v", where, err)
+		}
+	}
+
+	stdout, stderr, code := runAppCLIWithEnv(t, env, "--runtime", "no-adb", "snapshot")
+	if code != 0 || !strings.Contains(stdout, "Sign in") {
+		t.Fatalf("snapshot: code=%d out=%q stderr=%q", code, stdout, stderr)
+	}
+	sameSession("after snapshot")
+
+	// tap the username field by ref, then type - the input lands in the
+	// runtime, and a later process reads it back: the runtime keeps app
+	// state across invocations, like a device.
+	if _, stderr, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "tap", "@e3"); code != 0 {
+		t.Fatalf("tap @e3: code=%d stderr=%q", code, stderr)
+	}
+	sameSession("after tap")
+	if _, stderr, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "type", "hello"); code != 0 {
+		t.Fatalf("type: code=%d stderr=%q", code, stderr)
+	}
+	stdout, _, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "snapshot")
+	if code != 0 || !strings.Contains(stdout, `text="hello"`) {
+		t.Fatalf("snapshot after typing: code=%d\n%s", code, stdout)
+	}
+	sameSession("after typed snapshot")
+
+	shot := filepath.Join(t.TempDir(), "keepalive.png")
+	stdout, stderr, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "screenshot", "--out", shot)
+	if code != 0 || !strings.Contains(stdout, "saved "+shot) {
+		t.Fatalf("screenshot --out: code=%d out=%q stderr=%q", code, stdout, stderr)
+	}
+	data, err := os.ReadFile(shot)
+	if err != nil || len(data) == 0 {
+		t.Fatalf("screenshot file missing or empty: %v", err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 1080 || cfg.Height != 2400 {
+		t.Fatalf("screenshot = %v (%dx%d), want a 1080x2400 PNG", err, cfg.Width, cfg.Height)
+	}
+	sameSession("after screenshot")
+
+	// close ends the keep-alive: every artifact goes with the session.
+	if _, _, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "close"); code != 0 {
+		t.Fatalf("close: exit %d", code)
+	}
+	artifactGone(t, "state file", statePath)
+	artifactGone(t, "per-launch socket dir", st.HookDir)
+}
+
+// TestATLSecondLaunchOnLiveSessionIsRefused pins the concurrency guard from
+// the operator's seat: while a session is live, a second launch exits 1,
+// names the live PID and points at close - and the original session keeps
+// working afterwards.
+func TestATLSecondLaunchOnLiveSessionIsRefused(t *testing.T) {
+	env, statePath := atlEnv(t)
+	apk := makeSessionApk(t)
+
+	launchATL(t, env, apk)
+	st := readAtlState(t, statePath)
+
+	_, stderr, code := runAppCLIWithEnv(t, env, "--runtime", "no-adb", "launch", apk)
+	if code != 1 || !strings.Contains(stderr, "already running") {
+		t.Fatalf("second launch: code=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stderr, fmt.Sprintf("pid %d", st.PID)) || !strings.Contains(stderr, "close") {
+		t.Fatalf("second launch must name the live pid and the close hint: %q", stderr)
+	}
+
+	// the refused launch must not have touched the live session
+	same := readAtlState(t, statePath)
+	if same.PID != st.PID || same.Hook != st.Hook {
+		t.Fatalf("refused second launch mutated the state: %+v != %+v", same, st)
+	}
+	stdout, _, code := runAppCLIWithEnv(t, env, "--runtime", "no-adb", "snapshot")
+	if code != 0 || !strings.Contains(stdout, "Sign in") {
+		t.Fatalf("snapshot after refused launch: code=%d out=%q", code, stdout)
+	}
+	if _, _, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "close"); code != 0 {
+		t.Fatalf("close: exit %d", code)
+	}
 }
