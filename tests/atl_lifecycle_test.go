@@ -120,7 +120,7 @@ func TestNoADBKeepAliveLifecycle(t *testing.T) {
 			t.Fatalf("tap %d exit %d", i, code)
 		}
 		word := []string{"w", "oo", "rd3", "keep", "alive", "across", "fresh", "cli", "procs", "!"}[i]
-		stdout, stderr, code = runAppCLIWithEnv(t, launchEnv(t, launcher, dump, statePath),
+		_, stderr, code = runAppCLIWithEnv(t, launchEnv(t, launcher, dump, statePath),
 			"--runtime", "no-adb", "type", word)
 		if code != 0 {
 			t.Fatalf("type %d exit %d: %s", i, code, stderr)
@@ -392,7 +392,7 @@ func TestNoADBTypeAbuseBounds(t *testing.T) {
 		_, _, _ = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "close")
 	}()
 
-	stdout, stderr, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "tap", "@e3")
+	_, stderr, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "tap", "@e3")
 	if code != 0 {
 		t.Fatalf("tap before typing: code=%d stderr=%q", code, stderr)
 	}
@@ -412,7 +412,7 @@ func TestNoADBTypeAbuseBounds(t *testing.T) {
 	}
 
 	for _, coords := range [][2]string{{"100001", "0"}, {"0", "-1"}, {"-1", "0"}} {
-		_, stderr, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "tap", coords[0], coords[1])
+		_, _, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "tap", coords[0], coords[1])
 		if code == 0 {
 			t.Fatalf("tap %v outside the documented range must be refused", coords)
 		}
