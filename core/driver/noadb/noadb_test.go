@@ -1,3 +1,5 @@
+//go:build unix
+
 package noadb_test
 
 // The no-adb runtime through its public contract: the launch handshake

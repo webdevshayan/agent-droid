@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
 	"github.com/webdevshayan/agent-droid/core/cli"
@@ -330,7 +329,7 @@ func sessionLaunch(cmd cli.Command, stdout io.Writer) error {
 		daemon.Stdout, daemon.Stderr = logf, logf
 		defer logf.Close()
 	}
-	daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	daemon.SysProcAttr = daemonProcAttr()
 	if err := daemon.Start(); err != nil {
 		return fmt.Errorf("launch: start %s adapter: %w", cmd.Runtime, err)
 	}
@@ -392,17 +391,16 @@ func awaitSession(session string, daemon *exec.Cmd, exited <-chan error) (*runti
 	}
 }
 
-// stopDaemon terminates the daemon's whole process group (it runs detached
-// via setsid, so the process handle alone is not enough). If the group kill
-// fails — e.g. the process was started without its own group — fall back to
-// the single process, so a daemon never outlives a failed launch.
+// stopDaemon terminates the daemon's whole process tree (it runs detached
+// via a platform process-group/session equivalent, so the process handle
+// alone is not enough). If the tree termination fails — e.g. the process
+// was started without its own group — fall back to the single process, so
+// a daemon never outlives a failed launch.
 func stopDaemon(daemon *exec.Cmd) {
 	if daemon == nil || daemon.Process == nil {
 		return
 	}
-	if err := syscall.Kill(-daemon.Process.Pid, syscall.SIGTERM); err != nil {
-		_ = daemon.Process.Kill()
-	}
+	terminateDaemonTree(daemon)
 }
 
 // resolveCurrent dumps, parses and resolves one ref against the live view

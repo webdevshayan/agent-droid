@@ -1,3 +1,5 @@
+//go:build unix
+
 package noadb
 
 // White-box coverage for the pieces the exported surface cannot reach:
