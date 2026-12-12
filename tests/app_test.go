@@ -531,3 +531,51 @@ func TestSimRuntimeSwipeHonestyNote(t *testing.T) {
 		t.Fatalf("swipe must print the honesty note on stderr, got %q", errOut)
 	}
 }
+
+func TestRunApkInspect(t *testing.T) {
+	fixture, err := filepath.Abs("../core/apk/testdata/fdroid-client-2000053.apk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(fixture); err != nil {
+		t.Fatalf("official fixture missing: %v", err)
+	}
+
+	var out, errOut bytes.Buffer
+	code := app.Run([]string{"apk", "inspect", fixture}, &out, &errOut, nil)
+	if code != 0 {
+		t.Fatalf("Run = %d, stderr: %s", code, errOut.String())
+	}
+	for _, want := range []string{"org.fdroid.fdroid", "2000053", "dac55a0d17b1edf7"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("human output missing %q", want)
+		}
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = app.Run([]string{"apk", "inspect", fixture, "--json"}, &out, &errOut, nil)
+	if code != 0 {
+		t.Fatalf("Run --json = %d, stderr: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), `"sha256": "dac55a0d17b1edf7`) {
+		t.Errorf("json output missing the pinned hash prefix")
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = app.Run([]string{"apk", "inspect", filepath.Join(t.TempDir(), "nope.apk")}, &out, &errOut, nil)
+	if code != 1 {
+		t.Fatalf("Run on a missing file = %d, want 1", code)
+	}
+	if errOut.String() == "" {
+		t.Fatal("missing file must explain itself on stderr")
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = app.Run([]string{"apk", "inspect", fixture, "--serial", "emulator-5554"}, &out, &errOut, nil)
+	if code != 2 {
+		t.Fatalf("parse-level rejection = %d, want exit 2", code)
+	}
+}

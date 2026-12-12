@@ -45,6 +45,7 @@ compile-time default (0.1.0).
 ## Try it in 30 seconds — no device, no adb
 
 ```
+agentdroid apk inspect demo.apk --json      # statically read an APK: identity, permissions, components, ABIs, signing — pure bytes, nothing runs
 agentdroid --runtime sim launch demo.apk   # simulated app, works with no runtime installed
 agentdroid --runtime sim snapshot
 agentdroid --runtime sim tap @e3           # tap "Sign in"

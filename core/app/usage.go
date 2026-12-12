@@ -11,6 +11,7 @@ Usage:
   agentdroid launch <path.apk>            install+start an app (sim: session start)
   agentdroid install <path.apk>           alias of launch
   agentdroid close                        end the session (adb: HOME key)
+  agentdroid apk inspect <apk> [--json]   statically inspect an APK: identity, permissions, components, ABIs, signing — no adb, no device
   agentdroid snapshot [--xml]             print screen elements as refs
   agentdroid tap @eN                      tap an element's center
   agentdroid type <text>                  type into the focused element
