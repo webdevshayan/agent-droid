@@ -467,7 +467,10 @@ func TestCloseRemovesTheHookDir(t *testing.T) {
 }
 
 // cannedHook serves exactly one canned response per connection — the
-// stand-in for a runtime hook that misbehaves.
+// stand-in for a runtime hook that misbehaves. It speaks the hook wire
+// contract end to end: hello handshake, then the request line, then the
+// answer — so the client's request write can never land on a socket the
+// double already closed (the broken-pipe flake the race lane caught).
 func startCannedHook(t *testing.T, resp *noadb.HookResponse) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("unix", noadb.HookAddrPrefix+"canned-"+filepath.Base(t.Name()))
@@ -481,11 +484,9 @@ func startCannedHook(t *testing.T, resp *noadb.HookResponse) net.Listener {
 			if err != nil {
 				return
 			}
-			// Read the request line before answering: replying before the
-			// client has written would make the client's write land on a
-			// closed socket (RST → broken pipe) — a test artifact, not
-			// hook behavior.
-			_, _, _ = bufio.NewReader(conn).ReadLine()
+			buf := bufio.NewReader(conn)
+			_, _, _ = buf.ReadLine() // hello handshake — consumed, never answered
+			_, _, _ = buf.ReadLine() // the request line itself
 			line, _ := json.Marshal(resp)
 			_, _ = conn.Write(append(line, '\n'))
 			conn.Close()
@@ -708,5 +709,34 @@ func TestLaunchPersistsAbsoluteAPKPath(t *testing.T) {
 	st := readStateFile(t)
 	if !filepath.IsAbs(st.APK) {
 		t.Fatalf("state APK = %q, want the resolved absolute path — the PID-reuse check matches whole argv elements", st.APK)
+	}
+}
+
+// TestCannedHookNeverAnswersTheHelloHandshake pins the wire contract on the
+// canned double: it must consume the hello handshake and block on the
+// request line — answering or closing on the hello alone makes callHook's
+// request write race the double's close, the broken-pipe flake the race
+// lane caught (CI race-short red on the winedroid-driver head).
+func TestCannedHookNeverAnswersTheHelloHandshake(t *testing.T) {
+	ln := startCannedHook(t, &noadb.HookResponse{OK: true})
+	conn, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial the double: %v", err)
+	}
+	defer conn.Close()
+	hello := []byte("{\"op\":\"hello\",\"token\":\"t\"}\n")
+	if _, err := conn.Write(hello); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	buf := make([]byte, 4096)
+	n, rerr := conn.Read(buf)
+	if rerr != nil && !os.IsTimeout(rerr) {
+		t.Fatalf("startCannedHook closed the connection on the hello handshake")
+	}
+	if n > 0 {
+		t.Fatalf("startCannedHook answered the hello handshake with %q", buf[:n])
 	}
 }

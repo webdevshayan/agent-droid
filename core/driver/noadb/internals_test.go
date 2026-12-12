@@ -282,9 +282,11 @@ func TestAwaitHookReportsAnExitedLauncher(t *testing.T) {
 	}
 }
 
-// swallowHook accepts connections, reads the request line, and closes
-// without ever answering — the client must then see a clean EOF, not the
-// reset that closing before the read produces.
+// swallowHook accepts connections, consumes the hello handshake and the
+// request line (the real hook reads both before it would answer), and
+// closes without ever answering — the client must then see a clean EOF on
+// the response read, never a reset from a socket the double closed while
+// the client was still writing.
 func swallowHook(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("unix", HookAddrPrefix+"swallow")
@@ -298,14 +300,17 @@ func swallowHook(t *testing.T) net.Listener {
 			if err != nil {
 				return
 			}
-			_, _, _ = bufio.NewReader(conn).ReadLine()
+			buf := bufio.NewReader(conn)
+			_, _, _ = buf.ReadLine() // hello handshake — consumed, never answered
+			_, _, _ = buf.ReadLine() // the request line itself
 			conn.Close()
 		}
 	}()
 	return ln
 }
 
-// garbageHook accepts connections and answers one malformed line.
+// garbageHook accepts connections, consumes the hello handshake and the
+// request line, then answers the request with one malformed line.
 func garbageHook(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := net.Listen("unix", HookAddrPrefix+"garbage")
@@ -319,6 +324,9 @@ func garbageHook(t *testing.T) net.Listener {
 			if err != nil {
 				return
 			}
+			buf := bufio.NewReader(conn)
+			_, _, _ = buf.ReadLine() // hello handshake — consumed, never answered
+			_, _, _ = buf.ReadLine() // the request line itself
 			conn.Write([]byte("this is not json\n"))
 			conn.Close()
 		}
@@ -538,4 +546,56 @@ func TestVerifyRuntimePIDRequiresExactAbsoluteArgElement(t *testing.T) {
 			t.Fatalf("%s: verifyRuntimePID(pid, %q) = true, want false", tc.name, tc.apk)
 		}
 	}
+}
+
+// helloHandshakeViolation dials a hook double, performs only the hello
+// handshake, and reports the contract violation, or "" when the double
+// correctly stays silent until a request line arrives. The hook wire
+// contract (hook.go: "the hook answers the request, never the handshake
+// itself") obliges every stand-in to block on the request line: a double
+// that acts on the hello alone makes the client's request write race the
+// double's close — exactly the broken-pipe flake the race lane caught.
+func helloHandshakeViolation(t *testing.T, ln net.Listener) string {
+	t.Helper()
+	conn, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial the double: %v", err)
+	}
+	defer conn.Close()
+	// The exact hello line callHook writes first on every connection.
+	hello := []byte("{\"op\":\"hello\",\"token\":\"t\"}\n")
+	if _, err := conn.Write(hello); err != nil {
+		t.Fatalf("write hello: %v", err)
+	}
+	// A protocol-true double is blocked reading the request line now: no
+	// bytes and no close within the deadline. Bytes mean it answered the
+	// handshake; an early EOF means it closed on the handshake. Both are
+	// deterministic here — no scheduling lottery involved.
+	if err := conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	buf := make([]byte, 4096)
+	n, rerr := conn.Read(buf)
+	if rerr != nil && !os.IsTimeout(rerr) {
+		return "closed the connection on the hello handshake"
+	}
+	if n > 0 {
+		return fmt.Sprintf("answered the hello handshake with %q", buf[:n])
+	}
+	return ""
+}
+
+// TestHookDoublesNeverAnswerTheHelloHandshake pins the wire contract on the
+// fault-injecting doubles: the hello handshake is consumed, never acted on.
+func TestHookDoublesNeverAnswerTheHelloHandshake(t *testing.T) {
+	t.Run("swallow closes on the hello", func(t *testing.T) {
+		if v := helloHandshakeViolation(t, swallowHook(t)); v != "" {
+			t.Fatalf("swallowHook %s", v)
+		}
+	})
+	t.Run("garbage answers the hello", func(t *testing.T) {
+		if v := helloHandshakeViolation(t, garbageHook(t)); v != "" {
+			t.Fatalf("garbageHook %s", v)
+		}
+	})
 }
