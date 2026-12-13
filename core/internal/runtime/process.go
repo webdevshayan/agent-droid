@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/webdevshayan/agent-droid/core/internal/protocol"
@@ -101,7 +100,7 @@ func (b *processBackend) Launch(apk string) *protocol.Response {
 	cmd := exec.Command(path, args...)
 	cmd.Stdout = os.Stderr // runtime logs go to the daemon's stderr (see app.sessionLaunch)
 	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setRuntimeProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return errResp("launch: start %s runtime: %v", b.name, err)
 	}
@@ -185,18 +184,17 @@ func (b *processBackend) Stop() {
 	b.kill()
 }
 
-// kill terminates the runtime process group and waits for the reaper to
-// confirm the exit. The wait happens WITHOUT the mutex — the reaper must be
-// free to run, so holding the lock across the wait would deadlock it.
+// kill terminates the runtime process tree (platform process-group
+// equivalent: SIGTERM group escalation on unix, taskkill tree shutdown on
+// windows) and waits for the reaper to confirm the exit. The wait happens
+// WITHOUT the mutex — the reaper must be free to run, so holding the lock
+// across the wait would deadlock it.
 func (b *processBackend) kill() {
 	b.mu.Lock()
 	cmd, done := b.cmd, b.done
 	b.cmd = nil
 	if cmd != nil {
-		pgid := -cmd.Process.Pid
-		if err := syscall.Kill(pgid, syscall.SIGTERM); err != nil {
-			_ = cmd.Process.Kill()
-		}
+		terminateRuntimeProcessTree(cmd)
 	}
 	b.mu.Unlock()
 
@@ -206,22 +204,21 @@ func (b *processBackend) kill() {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		killRuntimeProcessTree(cmd)
 		<-done
 	}
 }
 
-// terminate stops a spawned runtime process group: SIGTERM first, then
-// SIGKILL after a grace period. Runtimes are started with Setpgid so their
-// whole process tree goes down with the session.
+// terminate stops a spawned runtime process tree: graceful request first,
+// force kill after a grace period (SIGTERM/SIGKILL process-group escalation
+// on unix, taskkill tree shutdown on windows — see the per-platform
+// process_[unix|windows].go files). Launchers start in their own process
+// group so the whole tree goes down with the session.
 func terminate(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	pgid := -cmd.Process.Pid
-	if err := syscall.Kill(pgid, syscall.SIGTERM); err != nil {
-		_ = cmd.Process.Kill()
-	}
+	terminateRuntimeProcessTree(cmd)
 	done := make(chan struct{})
 	go func() {
 		_ = cmd.Wait()
@@ -230,7 +227,7 @@ func terminate(cmd *exec.Cmd) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		_ = syscall.Kill(pgid, syscall.SIGKILL)
+		killRuntimeProcessTree(cmd)
 		<-done
 	}
 }
