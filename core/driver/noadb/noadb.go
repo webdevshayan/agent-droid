@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/webdevshayan/agent-droid/core/driver"
@@ -167,7 +166,7 @@ func (r *ATL) Launch(apk string) error {
 	}
 	logPath := logf.Name()
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setLaunchProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		logf.Close()
 		return fmt.Errorf("launch: start %s: %w", cfg.bin, err)
@@ -215,19 +214,21 @@ func awaitHook(hook string, cmd *exec.Cmd, exited <-chan error) error {
 	}
 }
 
-// stopChild terminates a launcher this process owns: SIGTERM to the whole
-// process group first, SIGKILL after the grace period, and always a reap.
+// stopChild terminates a launcher this process owns: graceful tree
+// termination first, force kill after the grace period, and always a reap
+// (SIGTERM/SIGKILL group escalation on unix, taskkill tree shutdown on
+// windows — see the per-platform procgroup_[unix|windows].go files).
 func stopChild(cmd *exec.Cmd, exited <-chan error) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	terminateProcessTree(cmd)
 	select {
 	case <-exited:
 		return
 	case <-time.After(closeGrace):
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	forceKillProcessTree(cmd)
 	// The exited channel carries exactly one send, which an earlier
 	// awaitHook may already have consumed (the child exited before the
 	// hook opened). Poll liveness with a bound instead of blocking on the
@@ -257,12 +258,12 @@ func stopChild(cmd *exec.Cmd, exited <-chan error) {
 
 // stopAttached terminates a runtime launched by an earlier process. The
 // child is not ours to reap (its original parent is gone; init reaps it),
-// so the kill is by process group with a bounded escalation ladder.
+// so the termination is by process group with a bounded escalation ladder.
 func stopAttached(pid int) {
 	if pid <= 0 {
 		return
 	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	terminatePID(pid)
 	deadline := time.Now().Add(closeGrace)
 	for time.Now().Before(deadline) {
 		if !pidAlive(pid) {
@@ -270,7 +271,7 @@ func stopAttached(pid int) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	forceKillPID(pid)
 	time.Sleep(100 * time.Millisecond)
 }
 
