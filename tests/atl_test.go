@@ -287,3 +287,61 @@ func TestATLSecondLaunchOnLiveSessionIsRefused(t *testing.T) {
 		t.Fatalf("close: exit %d", code)
 	}
 }
+
+// TestATLCloseRefusesLiveForeignSession pins the recovery guard for the one
+// window the crashed-session tests cannot reach: a Launch landing between
+// the failed session check and recoverStaleState's load replaces the state
+// file with a live record, and reclamation must not delete a live session's
+// artifacts. The pin is deterministic without sleeps: the planted state
+// names this test process (os.Getpid()), which is alive by construction
+// whenever the CLI child reads it. Against a head without the guard this
+// test fails: recovery reclaims the live record's socket dir, log and state.
+func TestATLCloseRefusesLiveForeignSession(t *testing.T) {
+	env, statePath := atlEnv(t)
+
+	hookDir := filepath.Join(t.TempDir(), "agentdroid-noadb-live")
+	if err := os.MkdirAll(hookDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hookSock := filepath.Join(hookDir, "hook.sock")
+	if err := os.WriteFile(hookSock, []byte("socket file of the live session"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "live-launcher.log")
+	if err := os.WriteFile(logPath, []byte("log of the session that owns these artifacts\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := atlState{
+		Version: 1,
+		PID:     os.Getpid(),
+		Hook:    hookSock,
+		HookDir: hookDir,
+		APK:     makeSessionApk(t),
+		LogPath: logPath,
+		Token:   "deadbeefdeadbeefdeadbeefdeadbeef",
+	}
+	writeAtlState(t, statePath, st)
+
+	// close must refuse: the record it just loaded names a live process,
+	// and reclaiming a live session's artifacts would wedge the running
+	// launcher. The refusal names the live pid and says why.
+	_, stderr, code := runAppCLIWithEnv(t, env, "--runtime", "no-adb", "close")
+	if code == 0 {
+		t.Fatal("close on a state file naming a live process must be refused, got exit 0")
+	}
+	if !strings.Contains(stderr, "live") || !strings.Contains(stderr, fmt.Sprintf("pid %d", os.Getpid())) {
+		t.Fatalf("refusal must name the live pid and say why, got: %q", stderr)
+	}
+
+	// every artifact of the live session survives the refusal: the state
+	// file, the per-launch socket dir, the launcher log.
+	if _, err := os.Stat(statePath); err != nil {
+		t.Fatalf("state file must survive the refusal: %v", err)
+	}
+	if _, err := os.Stat(hookSock); err != nil {
+		t.Fatalf("live session's socket must survive the refusal: %v", err)
+	}
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("live session's log must survive the refusal: %v", err)
+	}
+}
