@@ -29,11 +29,13 @@ jobs:
           VERSION="${TAG#core/v}"
           echo "version: ${VERSION}"
           mkdir -p dist
-          # Session mode (the whole point of the runtime backends) is
-          # Linux-only by design — abstract Unix sockets and process-group
-          # control (Setpgid/kill) — so the release ships Unix targets and
-          # says so. Windows has no supported build of internal/runtime.
-          for t in linux/amd64 linux/arm64 darwin/arm64; do
+          # Session mode and the no-adb runtime speak abstract Unix sockets,
+          # so those lanes stay Unix-validated (CI exercises them on Linux).
+          # The core module itself compiles everywhere since the build-tag
+          # split of the process-control code (Setpgid/SIGTERM-group on unix,
+          # CREATE_NEW_PROCESS_GROUP + taskkill tree shutdown on windows) —
+          # windows/amd64 ships so `go install` resolves on windows too.
+          for t in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
             os=${t%%/*}; arch=${t##*/}
             out="dist/agentdroid-${os}-${arch}"
             GOOS="$os" GOARCH="$arch" go build -trimpath \
@@ -49,4 +51,4 @@ jobs:
         run: |
           gh release create "$TAG" dist/* \
             --title "agentdroid ${TAG#core/v}" \
-            --notes "Binaries for ${TAG} (linux/amd64, linux/arm64, darwin/arm64). Session mode is Linux-only by design: it needs abstract Unix sockets and process-group control. \`go install github.com/webdevshayan/agent-droid/core/cmd/agentdroid@${TAG}\` pins this release; the binaries report the same version via \`agentdroid --version\`. Zero third-party dependencies — each binary is static."
+            --notes "Binaries for ${TAG} (linux/amd64, linux/arm64, darwin/arm64, windows/amd64). Session and no-adb runtimes speak Unix sockets and stay Unix-validated; the windows binary installs cleanly and the socket-bound lanes report that limitation at run time. \`go install github.com/webdevshayan/agent-droid/core/cmd/agentdroid@${TAG}\` pins this release; the binaries report the same version via \`agentdroid --version\`. Zero third-party dependencies — each binary is static."
