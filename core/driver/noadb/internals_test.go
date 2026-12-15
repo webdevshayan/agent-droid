@@ -539,3 +539,133 @@ func TestVerifyRuntimePIDRequiresExactAbsoluteArgElement(t *testing.T) {
 		}
 	}
 }
+
+// TestRecoverStaleStateRefusesLiveRecord pins the race window the CLI-level
+// crash fixtures cannot reach deterministically: a Launch landing between
+// the failed session check and recovery's load replaces the state file with
+// a live record, and recovery must refuse instead of deleting the live
+// session's artifacts. The instance simulates the older closer: its
+// in-memory PID is a fully reaped child (session() already failed on it),
+// while the on-disk record names this test process, alive by construction.
+func TestRecoverStaleStateRefusesLiveRecord(t *testing.T) {
+	setStateDir(t)
+
+	hookDir := filepath.Join(t.TempDir(), "hook")
+	if err := os.MkdirAll(hookDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hookSock := filepath.Join(hookDir, "hook.sock")
+	if err := os.WriteFile(hookSock, []byte("socket file of the live session"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logP := filepath.Join(t.TempDir(), "launcher.log")
+	if err := os.WriteFile(logP, []byte("log of the session that owns these artifacts\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	apk := filepath.Join(t.TempDir(), "demo.apk")
+	if err := os.WriteFile(apk, []byte("apk placeholder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveState(noadbState{
+		Version: stateVersion,
+		PID:     os.Getpid(),
+		Hook:    hookSock,
+		HookDir: hookDir,
+		APK:     apk,
+		LogPath: logP,
+		Token:   "deadbeefdeadbeefdeadbeefdeadbeef",
+	}); err != nil {
+		t.Fatalf("save live record: %v", err)
+	}
+
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatalf("probe child: %v", err)
+	}
+	r := &ATL{state: noadbState{PID: dead.Process.Pid}}
+
+	err := r.recoverStaleState(fmt.Errorf("close: no no-adb app running"))
+	if err == nil || !strings.Contains(err.Error(), "live") || !strings.Contains(err.Error(), fmt.Sprintf("pid %d", os.Getpid())) {
+		t.Fatalf("recovery must refuse a live record naming the live pid, got: %v", err)
+	}
+	if _, err := os.Stat(statePath()); err != nil {
+		t.Fatalf("state file must survive the refusal: %v", err)
+	}
+	if _, err := os.Stat(hookSock); err != nil {
+		t.Fatalf("live session's socket must survive the refusal: %v", err)
+	}
+	if _, err := os.Stat(logP); err != nil {
+		t.Fatalf("live session's log must survive the refusal: %v", err)
+	}
+}
+
+// TestCloseRefusesReplacedRecord pins the attach-path twin of the recovery
+// window: a Launch can reclaim a dead record and write a fresh one between
+// this process's Open and its Close. Clearing the replaced file would
+// delete the newer session's record and wedge its live launcher, so Close
+// re-reads the record before clearing and refuses when it no longer
+// matches what this close attached to. The stale session this instance
+// holds (S1) names this test process, so the session check passes and the
+// flow reaches the replaced-record guard; the on-disk record (S2) belongs
+// to the newer session and must survive untouched.
+func TestCloseRefusesReplacedRecord(t *testing.T) {
+	setStateDir(t)
+
+	// S2, the newer session's record: live PID, its own artifacts.
+	hookDir2 := filepath.Join(t.TempDir(), "hook-new")
+	if err := os.MkdirAll(hookDir2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock2 := filepath.Join(hookDir2, "hook.sock")
+	if err := os.WriteFile(sock2, []byte("socket file of the newer session"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log2 := filepath.Join(t.TempDir(), "new-launcher.log")
+	if err := os.WriteFile(log2, []byte("log of the newer session\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	apk2 := filepath.Join(t.TempDir(), "new.apk")
+	if err := os.WriteFile(apk2, []byte("apk placeholder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh := noadbState{
+		Version: stateVersion,
+		PID:     os.Getpid(),
+		Hook:    sock2,
+		HookDir: hookDir2,
+		APK:     apk2,
+		LogPath: log2,
+		Token:   "cafecafecafecafecafecafecafecafe",
+	}
+	if err := saveState(fresh); err != nil {
+		t.Fatalf("save replaced record: %v", err)
+	}
+
+	// S1, what the older closer attached to: same PID (so the session
+	// check passes) but a stale hook and artifacts of its own.
+	stale := noadbState{
+		Version: stateVersion,
+		PID:     os.Getpid(),
+		Hook:    filepath.Join(t.TempDir(), "hook.sock"),
+		HookDir: filepath.Join(t.TempDir(), "hook-old"),
+		APK:     filepath.Join(t.TempDir(), "old.apk"),
+		LogPath: filepath.Join(t.TempDir(), "old-launcher.log"),
+		Token:   "deadbeefdeadbeefdeadbeefdeadbeef",
+	}
+	r := &ATL{state: stale}
+
+	err := r.Close()
+	if err == nil || !strings.Contains(err.Error(), "replaced") || !strings.Contains(err.Error(), fmt.Sprintf("pid %d", os.Getpid())) {
+		t.Fatalf("close must refuse a replaced record naming the newer pid, got: %v", err)
+	}
+	got, ok := loadState()
+	if !ok || got != fresh {
+		t.Fatalf("state file must still hold the newer session's record, got %+v (ok=%v)", got, ok)
+	}
+	if _, err := os.Stat(sock2); err != nil {
+		t.Fatalf("newer session's socket must survive the refusal: %v", err)
+	}
+	if _, err := os.Stat(log2); err != nil {
+		t.Fatalf("newer session's log must survive the refusal: %v", err)
+	}
+}

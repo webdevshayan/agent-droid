@@ -292,7 +292,10 @@ func stopAttached(pid int) {
 //
 // A session whose launcher already died stays closable: recovery reclaims
 // what the crash left behind (state file, per-launch socket dir, launcher
-// log) instead of wedging the operator on a session that cannot answer.
+// log) instead of wedging the operator on a session that cannot answer. A
+// record replaced by a newer session mid-close is refused, not cleared: a
+// Launch can reclaim a dead record and write a fresh one while this close
+// runs, and deleting that fresh record would wedge its live launcher.
 func (r *ATL) Close() error {
 	s, err := r.session("close")
 	if err != nil {
@@ -311,8 +314,16 @@ func (r *ATL) Close() error {
 	}
 	// else: the recorded PID is no longer the launcher — it exited and the
 	// PID was reused, or the entry is stale. Sending its process group our
-	// signals would hit an innocent process, so the kill is skipped and
-	// only the (already dead) session is cleared below.
+	// signals would hit an innocent process, so the kill is skipped.
+	// The state file may also have been replaced while this close ran: a
+	// Launch reclaims a dead record and writes a fresh one, and clearing
+	// the replaced file would delete the newer session's record and wedge
+	// its live launcher. The on-disk record is therefore re-read and must
+	// still be the one this close attached to; a genuinely dead entry
+	// clears below.
+	if cur, ok := loadState(); ok && cur != s {
+		return fmt.Errorf("close: the state file was replaced by a newer session (pid %d) while this close ran; refusing to clear it", cur.PID)
+	}
 	if err := removeState(); err != nil {
 		return err
 	}
@@ -336,9 +347,12 @@ func (r *ATL) Close() error {
 
 // recoverStaleState reclaims a dead session's artifacts when the state file
 // still records one; a genuinely absent session keeps the honest no-session
-// error. Nothing is ever signalled here: the caller only arrives when
-// liveness already read dead, and a live-but-foreign PID is handled by the
-// verifyRuntimePID branch above, not by recovery.
+// error, and a record naming a live process is refused: a Launch can land in
+// the window between the failed session check above and the load below (it
+// reclaims the dead pair and writes a fresh state), and deleting a live
+// session's artifacts would wedge the running launcher. Nothing is ever
+// signalled here: the caller only arrives when its own liveness already read
+// dead, and a live-but-foreign session ends at the refusal, not in recovery.
 func (r *ATL) recoverStaleState(reason error) error {
 	if r.closed {
 		// This instance already ended its session and owns nothing; today's
@@ -349,6 +363,15 @@ func (r *ATL) recoverStaleState(reason error) error {
 	s, ok := loadState()
 	if !ok {
 		return reason
+	}
+	// A live PID in the freshly loaded record means a newer session owns
+	// these artifacts: a Launch can land between the failed session check
+	// above and this load (it reclaims the dead pair and writes a fresh
+	// state). Refusing is the safe side: a missed reclaim stays
+	// recoverable, deleting a live session's socket dir, log and state
+	// wedges the running launcher.
+	if pidAlive(s.PID) {
+		return fmt.Errorf("close: state file names a live process (pid %d); refusing to reclaim a live session's artifacts", s.PID)
 	}
 	_ = removeState()
 	if s.HookDir != "" {

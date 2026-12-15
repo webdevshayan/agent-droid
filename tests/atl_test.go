@@ -288,27 +288,27 @@ func TestATLSecondLaunchOnLiveSessionIsRefused(t *testing.T) {
 	}
 }
 
-// TestATLCloseRefusesLiveForeignSession pins the recovery guard for the one
-// window the crashed-session tests cannot reach: a Launch landing between
-// the failed session check and recoverStaleState's load replaces the state
-// file with a live record, and reclamation must not delete a live session's
-// artifacts. The pin is deterministic without sleeps: the planted state
-// names this test process (os.Getpid()), which is alive by construction
-// whenever the CLI child reads it. Against a head without the guard this
-// test fails: recovery reclaims the live record's socket dir, log and state.
-func TestATLCloseRefusesLiveForeignSession(t *testing.T) {
+// TestATLCloseClearsStaleRecordWithoutSignalling pins the stale-entry
+// contract the recovery guard must not break: a state file whose PID reads
+// alive but fails the launcher proof (a reused PID behind a crashed
+// session's leftovers) stays closable. Close exits 0, clears the garbage
+// artifacts, and never signals the innocent live process. The pid here is
+// the test process itself, alive by construction whenever the CLI child
+// reads it; its /proc argv cannot contain the planted APK path, so
+// verifyRuntimePID fails and the kill is skipped.
+func TestATLCloseClearsStaleRecordWithoutSignalling(t *testing.T) {
 	env, statePath := atlEnv(t)
 
-	hookDir := filepath.Join(t.TempDir(), "agentdroid-noadb-live")
+	hookDir := filepath.Join(t.TempDir(), "agentdroid-noadb-stale")
 	if err := os.MkdirAll(hookDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	hookSock := filepath.Join(hookDir, "hook.sock")
-	if err := os.WriteFile(hookSock, []byte("socket file of the live session"), 0o600); err != nil {
+	if err := os.WriteFile(hookSock, []byte("socket file of a dead session"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logPath := filepath.Join(t.TempDir(), "live-launcher.log")
-	if err := os.WriteFile(logPath, []byte("log of the session that owns these artifacts\n"), 0o600); err != nil {
+	logPath := filepath.Join(t.TempDir(), "stale-launcher.log")
+	if err := os.WriteFile(logPath, []byte("log the dead session left behind\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	st := atlState{
@@ -322,26 +322,19 @@ func TestATLCloseRefusesLiveForeignSession(t *testing.T) {
 	}
 	writeAtlState(t, statePath, st)
 
-	// close must refuse: the record it just loaded names a live process,
-	// and reclaiming a live session's artifacts would wedge the running
-	// launcher. The refusal names the live pid and says why.
-	_, stderr, code := runAppCLIWithEnv(t, env, "--runtime", "no-adb", "close")
-	if code == 0 {
-		t.Fatal("close on a state file naming a live process must be refused, got exit 0")
+	// close must succeed against the stale entry: the reused PID makes the
+	// launcher proof fail, so nothing is signalled, and the dead session's
+	// garbage is cleared like any other crash recovery.
+	stdout, stderr, code := runAppCLIWithEnv(t, env, "--runtime", "no-adb", "close")
+	if code != 0 {
+		t.Fatalf("close of a stale record with a reused PID: exit %d\nstdout: %s\nstderr: %s", code, stdout, stderr)
 	}
-	if !strings.Contains(stderr, "live") || !strings.Contains(stderr, fmt.Sprintf("pid %d", os.Getpid())) {
-		t.Fatalf("refusal must name the live pid and say why, got: %q", stderr)
-	}
+	artifactGone(t, "state file", statePath)
+	artifactGone(t, "stale session's socket dir", st.HookDir)
+	artifactGone(t, "stale session's launcher log", st.LogPath)
 
-	// every artifact of the live session survives the refusal: the state
-	// file, the per-launch socket dir, the launcher log.
-	if _, err := os.Stat(statePath); err != nil {
-		t.Fatalf("state file must survive the refusal: %v", err)
-	}
-	if _, err := os.Stat(hookSock); err != nil {
-		t.Fatalf("live session's socket must survive the refusal: %v", err)
-	}
-	if _, err := os.Stat(logPath); err != nil {
-		t.Fatalf("live session's log must survive the refusal: %v", err)
+	// the live process behind the reused PID is untouched and still alive.
+	if _, err := os.Stat(filepath.Join("/proc", fmt.Sprint(os.Getpid()))); err != nil {
+		t.Fatalf("this test process must survive close of the stale record: %v", err)
 	}
 }
