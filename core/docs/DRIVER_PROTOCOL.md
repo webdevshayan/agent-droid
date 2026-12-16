@@ -91,6 +91,7 @@ be honest screen coordinates in the driver's own space.
 | `adb` | `core/device` + `core/driver` | real devices/emulators; `launch` = `install -r`, `close` = HOME key; output capped at 64 MiB per call, 60 s timeouts |
 | `sim` | `core/driver/sim.go` | in-process simulated app with three screens; persists session state to a JSON file; accepts Unicode input; generates deterministic PNG screenshots |
 | `no-adb` | `core/driver/noadb` | runs an APK through the Android Translation Layer as a plain Linux process; persists the runtime PID + hook address to a JSON file (`AGENTDROID_NOADB_STATE`) and re-attaches across invocations; launcher via `AGENTDROID_NOADB_BIN` + `AGENTDROID_NOADB_ARGS` |
+| `winedroid` | `core/driver/winedroid` | the same engine running the WineDroid launcher as a plain Linux process (issue #4); identical hook contract, handshake and state persistence, own identity (`AGENTDROID_WINEDROID_STATE/BIN/ARGS`, `winedroid-state.json`); **upstream hook accessor still pending** — until the WineDroid window-management patch ships, a real launch fails honestly at the hook deadline with a pointer to this document |
 
 ## The no-adb driver hook
 
@@ -109,7 +110,8 @@ porting the hook upstream.
 
 ## Planned drivers
 
-- **WineDroid** — same shape as the no-adb driver, different host layer.
-
-Both fit this protocol unchanged: implement `Driver`, emit the XML dialect,
-validate inputs, return agent-readable errors.
+None right now — WineDroid moved up to the reference table: the driver is
+implemented (`core/driver/winedroid`, issue #4); what is still missing is
+the upstream accessor, not the adapter. A cloud device farm or a custom
+emulator would slot in the same way: implement `Driver`, emit the XML
+dialect, validate inputs, return agent-readable errors.

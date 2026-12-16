@@ -9,7 +9,7 @@ import (
 func TestResolveLauncherDefaults(t *testing.T) {
 	t.Setenv(EnvBin, "")
 	t.Setenv(EnvArgs, "")
-	cfg, err := resolveLauncher()
+	cfg, err := atlConfig().resolveLauncher()
 	if err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
@@ -26,7 +26,7 @@ func TestResolveLauncherDefaults(t *testing.T) {
 func TestResolveLauncherEnvOverrides(t *testing.T) {
 	t.Setenv(EnvBin, "/opt/atl/launcher")
 	t.Setenv(EnvArgs, "run --apk {apk} --hook {hook}")
-	cfg, err := resolveLauncher()
+	cfg, err := atlConfig().resolveLauncher()
 	if err != nil {
 		t.Fatalf("env override: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestResolveLauncherEnvOverrides(t *testing.T) {
 
 func TestResolveLauncherRejectsTemplateWithoutAPK(t *testing.T) {
 	t.Setenv(EnvArgs, "--verbose --hook {hook}")
-	_, err := resolveLauncher()
+	_, err := atlConfig().resolveLauncher()
 	if !errors.Is(err, ErrArgsTemplate) {
 		t.Fatalf("template without {apk} = %v, want ErrArgsTemplate", err)
 	}
@@ -52,11 +52,11 @@ func TestResolveLauncherRejectsTemplateWithoutAPK(t *testing.T) {
 
 func TestLauncherAvailableSurfacesErrATLMissing(t *testing.T) {
 	t.Setenv(EnvBin, "definitely-not-a-real-launcher-binary-9f3a")
-	cfg, err := resolveLauncher()
+	cfg, err := atlConfig().resolveLauncher()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.launcherAvailable() {
+	if cfg.available() {
 		t.Fatal("a missing launcher must not report available")
 	}
 	if !strings.Contains(ErrATLMissing.Error(), "install it from") {
