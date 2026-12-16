@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/webdevshayan/agent-droid/core/driver"
@@ -136,9 +135,21 @@ func (r *ATL) Launch(apk string) error {
 	// Re-check under the lock: two concurrent launches must not leak one
 	// runtime; the loser reports the winner instead of racing the state
 	// file. (Best-effort, like every advisory lock.)
-	if s, ok := r.cfg.loadState(); ok && pidAlive(s.PID) {
-		return fmt.Errorf("launch: a %s app is already running (pid %d); run `agentdroid --runtime %s close` first",
-			r.cfg.RuntimeName, s.PID, r.cfg.RuntimeName)
+	if s, ok := r.cfg.loadState(); ok {
+		if pidAlive(s.PID) {
+			return fmt.Errorf("launch: a %s app is already running (pid %d); run `agentdroid --runtime %s close` first",
+				r.cfg.RuntimeName, s.PID, r.cfg.RuntimeName)
+		}
+		// The recorded launcher is dead: reclaim what the crash left behind.
+		// The new session replaces the state file below, which would leave
+		// the dead session's per-launch socket dir and log unreachable —
+		// one leak pair per crash. Recovery reclaims them instead.
+		if s.HookDir != "" {
+			_ = os.RemoveAll(s.HookDir)
+		}
+		if s.LogPath != "" {
+			_ = os.Remove(s.LogPath)
+		}
 	}
 
 	// A filesystem socket, not the abstract namespace: the abstract bind
@@ -188,7 +199,7 @@ func (r *ATL) Launch(apk string) error {
 	}
 	logPath := logf.Name()
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setLaunchProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		logf.Close()
 		return fmt.Errorf("launch: start %s: %w", lcmd.bin, err)
@@ -236,19 +247,21 @@ func awaitHook(hook string, cmd *exec.Cmd, exited <-chan error) error {
 	}
 }
 
-// stopChild terminates a launcher this process owns: SIGTERM to the whole
-// process group first, SIGKILL after the grace period, and always a reap.
+// stopChild terminates a launcher this process owns: graceful tree
+// termination first, force kill after the grace period, and always a reap
+// (SIGTERM/SIGKILL group escalation on unix, taskkill tree shutdown on
+// windows — see the per-platform procgroup_[unix|windows].go files).
 func stopChild(cmd *exec.Cmd, exited <-chan error) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	terminateProcessTree(cmd)
 	select {
 	case <-exited:
 		return
 	case <-time.After(closeGrace):
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	forceKillProcessTree(cmd)
 	// The exited channel carries exactly one send, which an earlier
 	// awaitHook may already have consumed (the child exited before the
 	// hook opened). Poll liveness with a bound instead of blocking on the
@@ -278,12 +291,12 @@ func stopChild(cmd *exec.Cmd, exited <-chan error) {
 
 // stopAttached terminates a runtime launched by an earlier process. The
 // child is not ours to reap (its original parent is gone; init reaps it),
-// so the kill is by process group with a bounded escalation ladder.
+// so the termination is by process group with a bounded escalation ladder.
 func stopAttached(pid int) {
 	if pid <= 0 {
 		return
 	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	terminatePID(pid)
 	deadline := time.Now().Add(closeGrace)
 	for time.Now().Before(deadline) {
 		if !pidAlive(pid) {
@@ -291,17 +304,21 @@ func stopAttached(pid int) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	forceKillPID(pid)
 	time.Sleep(100 * time.Millisecond)
 }
 
 // Close ends the session: a graceful close over the hook (best effort —
 // a hook that already died must not block the shutdown), then termination
 // of the runtime process group, then state file removal.
+//
+// A session whose launcher already died stays closable: recovery reclaims
+// what the crash left behind (state file, per-launch socket dir, launcher
+// log) instead of wedging the operator on a session that cannot answer.
 func (r *ATL) Close() error {
 	s, err := r.session("close")
 	if err != nil {
-		return err
+		return r.recoverStaleState(err)
 	}
 	// A graceful close over the hook is best effort: a dead hook or an
 	// unhappy reply both fall through to the process-group kill, which is
@@ -329,6 +346,36 @@ func (r *ATL) Close() error {
 	// The launcher's log served its purpose with the session gone; every
 	// launch→close cycle used to leak one 0600 file in the OS temp dir.
 	// Failed launches keep theirs — the launch error references the path.
+	if s.LogPath != "" {
+		_ = os.Remove(s.LogPath)
+	}
+	r.closed = true
+	r.state = noadbState{}
+	r.lock.release()
+	r.lock = nil
+	return nil
+}
+
+// recoverStaleState reclaims a dead session's artifacts when the state file
+// still records one; a genuinely absent session keeps the honest no-session
+// error. Nothing is ever signalled here: the caller only arrives when
+// liveness already read dead, and a live-but-foreign PID is handled by the
+// verifyRuntimePID branch above, not by recovery.
+func (r *ATL) recoverStaleState(reason error) error {
+	if r.closed {
+		// This instance already ended its session and owns nothing; today's
+		// state file (if any) belongs to a newer session launched after the
+		// lock was released, and is not ours to reclaim.
+		return reason
+	}
+	s, ok := r.cfg.loadState()
+	if !ok {
+		return reason
+	}
+	_ = r.cfg.removeState()
+	if s.HookDir != "" {
+		_ = os.RemoveAll(s.HookDir)
+	}
 	if s.LogPath != "" {
 		_ = os.Remove(s.LogPath)
 	}

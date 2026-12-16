@@ -1,0 +1,41 @@
+<div>
+  <h2>Runtimes</h2>
+  <p class="dim">Every runtime behind the CLI implements the same driver contract, so the
+  agent loop, the <code>@e1..@eN</code> refs and the snapshot parser stay identical no
+  matter what executes the app. Pick by what you need to prove:</p>
+
+  <h3><code>--runtime sim</code> — try it and test your pipeline</h3>
+  <p class="dim">A simulated app built into the binary. Nothing to install — no adb, no
+  device, no emulator, no Linux Android stack. The whole loop runs anywhere Go runs, in
+  seconds, which makes it the right pick for CI, smoke tests, demos and learning the ref
+  system. Behavior is simulated, not the real app's.</p>
+
+  <h3><code>--runtime no-adb</code> — real APK behavior, still zero adb</h3>
+  <p class="dim">Runs an actual APK through the Android Translation Layer as a plain
+  Linux process. A real app, real view tree, no adb, no device and no emulator image;
+  with the bundled reference hook peer (<code>core/cmd/hookpeer</code>) it needs nothing
+  else on any Linux box. Pick it when you need real app behavior on CI or a headless
+  box and hardware fidelity is not the point.</p>
+
+  <h3><code>--runtime adb</code> — real devices and emulators (default)</h3>
+  <p class="dim">Drives hardware phones, tablets and emulators over adb
+  (<i>Android platform-tools</i> on <code>PATH</code>; Wi-Fi devices need
+  <code>adb connect &lt;host&gt;</code> first). The pick when fidelity is the point:
+  real hardware, real sensors, real OEM behavior. This is the default runtime.</p>
+
+  <h3>WineDroid — Windows apps through the driver protocol</h3>
+  <p class="dim">A Wine-backed runtime that serves the same contract for Windows
+  applications. It lands through the driver protocol rather than the core binary — see
+  the driver protocol doc for the interface it implements and the adapters doc for how
+  a serving adapter wires up. Not part of the core CLI today; the contract is already
+  stable, which is exactly why it can arrive without touching the CLI.</p>
+
+  <h3>Bring your own runtime</h3>
+  <p class="dim">Anything that implements the driver contract plugs in with zero CLI
+  changes — a cloud device farm, a custom emulator, your own harness:</p>
+  <ul class="dim">
+    <li><a href="https://github.com/webdevshayan/agent-droid/blob/main/core/docs/DRIVER_PROTOCOL.md">core/docs/DRIVER_PROTOCOL.md</a> — the one Go interface a runtime must implement.</li>
+    <li><a href="https://github.com/webdevshayan/agent-droid/blob/main/core/docs/ADAPTERS.md">core/docs/ADAPTERS.md</a> — how an adapter serves the <code>Backend</code> interface.</li>
+    <li><a href="https://github.com/webdevshayan/agent-droid/blob/main/core/docs/SESSION_PROTOCOL.md">core/docs/SESSION_PROTOCOL.md</a> — the wire format between CLI and adapter.</li>
+  </ul>
+</div>
