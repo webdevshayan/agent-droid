@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"syscall"
 	"time"
 
 	"github.com/webdevshayan/agent-droid/core/internal/uitree"
@@ -92,6 +93,9 @@ func callHook(addr, token string, req HookRequest, timeout time.Duration) (*Hook
 		return nil, fmt.Errorf("%s: encode hook hello: %w", req.Op, err)
 	}
 	if _, err := conn.Write(append(hello, '\n')); err != nil {
+		if hookDiedUnderneath(err) {
+			return nil, hookClosedEarly(req.Op)
+		}
 		return nil, fmt.Errorf("%s: send hook hello: %w", req.Op, err)
 	}
 	line, err := json.Marshal(req)
@@ -100,6 +104,9 @@ func callHook(addr, token string, req HookRequest, timeout time.Duration) (*Hook
 	}
 	line = append(line, '\n')
 	if _, err := conn.Write(line); err != nil {
+		if hookDiedUnderneath(err) {
+			return nil, hookClosedEarly(req.Op)
+		}
 		return nil, fmt.Errorf("%s: send hook request: %w", req.Op, err)
 	}
 
@@ -107,15 +114,33 @@ func callHook(addr, token string, req HookRequest, timeout time.Duration) (*Hook
 	sc.Buffer(make([]byte, 64*1024), maxHookMessage)
 	if !sc.Scan() {
 		if serr := sc.Err(); serr != nil {
+			if hookDiedUnderneath(serr) {
+				return nil, hookClosedEarly(req.Op)
+			}
 			return nil, fmt.Errorf("%s: read hook response: %w", req.Op, serr)
 		}
-		return nil, fmt.Errorf("%s: driver hook closed the connection before answering", req.Op)
+		return nil, hookClosedEarly(req.Op)
 	}
 	var resp HookResponse
 	if err := json.Unmarshal(sc.Bytes(), &resp); err != nil {
 		return nil, fmt.Errorf("%s: decode hook response: %w", req.Op, err)
 	}
 	return &resp, nil
+}
+
+// hookDiedUnderneath reports whether a transport error means the hook's
+// socket died mid-handshake: the peer vanished (reset) or the pipe broke
+// before any answer arrived. Deadline errors keep their own meaning — a
+// hook that accepted but never answered is operationally different from one
+// that dropped the connection.
+func hookDiedUnderneath(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+}
+
+// hookClosedEarly is the single error callers get when the hook connection
+// died before any answer arrived, whatever the kernel error class.
+func hookClosedEarly(op string) error {
+	return fmt.Errorf("%s: driver hook closed the connection before answering", op)
 }
 
 // hookError maps a hook's failure reply onto a plain error carrying the
