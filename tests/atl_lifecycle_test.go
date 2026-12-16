@@ -288,11 +288,17 @@ func TestNoADBMidSessionLauncherDeath(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
 		t.Fatalf("snapshot after death took %s — a corpse must fail fast, not hang", elapsed)
 	}
-	// Close reads the same corpse the same way: honest no-session error,
-	// never a fake "closed".
+	// Close reads the same corpse as the recovery path (agent-m arbitration
+	// 2026-12-16, #14 vs #18): close is the crash-recovery command — it
+	// succeeds and reclaims what the death left behind (state file, socket
+	// dir, launcher log). The honesty contract is kept one command later:
+	// the runtime then reports the no-session truth, never a fake "closed".
 	_, stderr, code = runAppCLIWithEnv(t, env, "--runtime", "no-adb", "close")
-	if code != 1 || !strings.Contains(stderr, "no no-adb app running") {
-		t.Fatalf("close after death must be honest: code=%d stderr=%q", code, stderr)
+	if code != 0 {
+		t.Fatalf("close after death must reclaim the corpse and succeed: code=%d\nstderr: %s", code, stderr)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Fatalf("close after death must remove the stale state file: %v", err)
 	}
 	// And the stale state does not wedge the runtime: the next launch
 	// (fresh peer) starts a new session cleanly.
